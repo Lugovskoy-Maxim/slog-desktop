@@ -1,0 +1,348 @@
+using System.Text;
+using Avalonia.Threading;
+using KeyFlow;
+
+namespace Slog.Mac;
+
+internal sealed class MacInput : IDisposable
+{
+    private sealed record Edit(string Before, string After, Alphabet Layout);
+    private sealed record CompletedWord(string Value, string Tail);
+    private readonly TextRules rules;
+    private readonly MacNative.EventCallback callback;
+    private readonly DispatcherTimer reconnect;
+    private readonly StringBuilder word = new(64);
+    private readonly HashSet<string> excluded = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<ushort> intercepted = [];
+    private readonly nint system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty;
+    private readonly nint commonModes, sourceLanguages, sourceType, keyboardLayout;
+    private Preferences settings;
+    private nint tap, source, focus;
+    private int focusProcess;
+    private Alphabet alphabet;
+    private string previous = "";
+    private bool ignoreWord;
+    private Edit? lastEdit;
+    private CompletedWord? completed;
+    private ActionId? pending;
+    private string lastStatus = "";
+
+    public event Action? Pause;
+    public event Action<ActionId>? LocalShortcut;
+    public event Action<string>? Connection;
+    public bool Capturing { get; set; }
+
+    public MacInput(TextRules rules, Preferences settings)
+    {
+        this.rules = rules;
+        this.settings = settings;
+        callback = Handle;
+        system = MacNative.AXUIElementCreateSystemWide();
+        MacNative.AXUIElementSetMessagingTimeout(system, 0.075f);
+        focusProperty = MacNative.Constant("AXFocusedUIElement");
+        roleProperty = MacNative.Constant("AXRole");
+        subroleProperty = MacNative.Constant("AXSubrole");
+        valueProperty = MacNative.Constant("AXValue");
+        selectionProperty = MacNative.Constant("AXSelectedText");
+        commonModes = MacNative.CommonModes();
+        sourceLanguages = MacNative.InputSourceConstant("kTISPropertyInputSourceLanguages");
+        sourceType = MacNative.InputSourceConstant("kTISPropertyInputSourceType");
+        keyboardLayout = MacNative.InputSourceConstant("kTISTypeKeyboardLayout");
+        reconnect = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        reconnect.Tick += (_, _) => Connect();
+        Configure(settings);
+    }
+
+    public void Start()
+    {
+        Connect();
+        reconnect.Start();
+    }
+
+    public void RequestPermissions()
+    {
+        if (!MacNative.CGPreflightListenEventAccess()) MacNative.CGRequestListenEventAccess();
+        if (!MacNative.AXIsProcessTrusted())
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { UseShellExecute = true });
+        Connect();
+    }
+
+    public void Configure(Preferences updated)
+    {
+        settings = updated;
+        rules.Configure(updated);
+        ClearText();
+        excluded.Clear();
+        foreach (var name in TextRules.Lines(updated.Exclusions))
+            excluded.Add(name.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name);
+    }
+
+    public void SwitchLayout(Alphabet target) =>
+        MacNative.SwitchLayout(target, sourceLanguages, sourceType, keyboardLayout);
+
+    private void Connect()
+    {
+        if (!MacNative.AXIsProcessTrusted() || !MacNative.CGPreflightPostEventAccess())
+        {
+            Disconnect();
+            Status("Разрешите Слогу «Универсальный доступ» в настройках macOS.");
+            return;
+        }
+        if (tap == 0)
+        {
+            ulong mask = 0;
+            foreach (uint type in new[] { MacNative.KeyDown, MacNative.KeyUp, MacNative.ModifierChange,
+                MacNative.LeftDown, MacNative.RightDown, MacNative.OtherDown }) mask |= 1UL << (int)type;
+            tap = MacNative.CGEventTapCreate(1, 0, 0, mask, callback, 0);
+            if (tap == 0)
+            {
+                Status("Разрешите «Мониторинг ввода» в настройках macOS и снова откройте Слог.");
+                return;
+            }
+            source = MacNative.CFMachPortCreateRunLoopSource(0, tap, 0);
+            if (source == 0) { Disconnect(); Status("Не удалось подключиться к вводу macOS."); return; }
+            MacNative.CFRunLoopAddSource(MacNative.CFRunLoopGetMain(), source, commonModes);
+            MacNative.CGEventTapEnable(tap, true);
+        }
+        Status("Слог подключён к вводу macOS.");
+    }
+
+    private void Status(string text)
+    {
+        if (lastStatus == text) return;
+        lastStatus = text;
+        Connection?.Invoke(text);
+    }
+
+    private nint Handle(nint proxy, uint type, nint input, nint data)
+    {
+        try
+        {
+            if (type is uint.MaxValue or uint.MaxValue - 1)
+            {
+                ClearText();
+                if (tap != 0) MacNative.CGEventTapEnable(tap, true);
+                return input;
+            }
+            if (input == 0 || Capturing || MacNative.IsOwnEvent(input)) return input;
+            if (type is MacNative.LeftDown or MacNative.RightDown or MacNative.OtherDown)
+            {
+                ClearText();
+                return input;
+            }
+            ulong flags = MacNative.CGEventGetFlags(input) & MacNative.KeyboardModifiers;
+            if (type == MacNative.ModifierChange)
+            {
+                if (flags == 0 && pending is { } action)
+                {
+                    pending = null;
+                    if (action == ActionId.Pause) Dispatcher.UIThread.Post(() => Pause?.Invoke());
+                    else if (settings.Enabled) ApplyShortcut(action);
+                }
+                return input;
+            }
+            ushort key = MacNative.Key(input);
+            if (type == MacNative.KeyUp) return intercepted.Remove(key) ? 0 : input;
+            if (type != MacNative.KeyDown) return input;
+            foreach (var pair in settings.Shortcuts)
+            {
+                if (flags != MacModifiers(pair.Value) || VirtualKey(key) != pair.Value.Key) continue;
+                if (!MacNative.IsRepeat(input)) pending = pair.Key;
+                intercepted.Add(key);
+                return 0;
+            }
+            pending = null;
+            if (!settings.Enabled || (flags & (MacNative.Control | MacNative.Option | MacNative.Command)) != 0 ||
+                key is 36 or 48 or 53 or >= 115 and <= 126 || !RefreshFocus(out int pid) || pid == Environment.ProcessId)
+            {
+                ClearText();
+                return input;
+            }
+
+            if (key == 51)
+            {
+                lastEdit = null;
+                completed = null;
+                if (word.Length > 0) word.Length--;
+                else { previous = ""; ignoreWord = true; }
+                return input;
+            }
+            if (key == 49 && flags == 0) return FinishWord() ? 0 : input;
+
+            char character = MacNative.ReadCharacter(input);
+            lastEdit = null;
+            completed = null;
+            if (word.Length == 64 || character == '\0' || char.IsControl(character) || char.IsWhiteSpace(character))
+            {
+                word.Clear();
+                ignoreWord = true;
+            }
+            if (!ignoreWord) word.Append(character);
+        }
+        catch { ClearText(); }
+        return input;
+    }
+
+    private bool FinishWord()
+    {
+        if (ignoreWord) { ClearText(); return false; }
+        if (word.Length == 0)
+        {
+            completed = completed is { Tail.Length: < 16 } finished ? finished with { Tail = finished.Tail + " " } : null;
+            lastEdit = null;
+            return false;
+        }
+        string token = word.ToString();
+        word.Clear();
+        lastEdit = null;
+        completed = new CompletedWord(token, " ");
+        var result = rules.Correct(token, alphabet, settings, previous);
+        previous = TextRules.ContextWord(token);
+        if (result is not { } correction || correction.Text == token || !SameFocus()) return false;
+        if (!MacNative.Replace(token.Length, correction.Text + " ")) return false;
+        lastEdit = new Edit(token + " ", correction.Text + " ", alphabet);
+        completed = new CompletedWord(correction.Text, " ");
+        previous = TextRules.ContextWord(correction.Text);
+        SwitchAndRefresh(correction.Layout);
+        return true;
+    }
+
+    private void ApplyShortcut(ActionId action)
+    {
+        if (!RefreshFocus(out int pid)) return;
+        if (pid == Environment.ProcessId) { Dispatcher.UIThread.Post(() => LocalShortcut?.Invoke(action)); return; }
+        var selected = MacNative.ReadAttribute(focus, selectionProperty, 4_000);
+        if (selected is null) return;
+        if (action == ActionId.Undo)
+        {
+            if (selected.Length != 0 || lastEdit is not { } edit || !SameFocus()) return;
+            if (!MacNative.Replace(edit.After.Length, edit.Before)) return;
+            ClearText();
+            SwitchAndRefresh(edit.Layout);
+            return;
+        }
+        string original = selected.Length > 0 ? selected : word.ToString();
+        string tail = "";
+        if (selected.Length == 0 && original.Length == 0 && completed is { } finished)
+        {
+            original = finished.Value;
+            tail = finished.Tail;
+        }
+        if (original.Length == 0) return;
+        Alphabet originalLanguage = TextRules.DominantAlphabet(original);
+        string replacement = action == ActionId.ChangeCase ? TextRules.ToggleCase(original) : TextRules.Convert(original, originalLanguage);
+        int remove = selected.Length > 0 ? 0 : original.Length + tail.Length;
+        if (replacement == original || !SameFocus() || !MacNative.Replace(remove, replacement + tail)) return;
+        word.Clear();
+        previous = tail.Length > 0 ? TextRules.ContextWord(replacement) : "";
+        completed = tail.Length > 0 ? new CompletedWord(replacement, tail) : null;
+        lastEdit = new Edit(original + tail, replacement + tail, alphabet);
+        if (action == ActionId.Convert) SwitchAndRefresh(TextRules.DominantAlphabet(replacement));
+    }
+
+    private bool RefreshFocus(out int pid)
+    {
+        pid = 0;
+        nint current = MacNative.Copy(system, focusProperty);
+        if (current == 0) return false;
+        try
+        {
+            if (MacNative.AXUIElementGetPid(current, out pid) != 0) return false;
+            var layout = MacNative.Layout(sourceLanguages);
+            if (focus != 0 && focusProcess == pid && MacNative.CFEqual(current, focus))
+            {
+                // Check the subrole even if an application reuses its accessibility element.
+                if (MacNative.ReadAttribute(current, subroleProperty) == "AXSecureTextField") return false;
+                if (layout != alphabet) { ClearText(); alphabet = layout; }
+                return true;
+            }
+
+            ClearText();
+            ReleaseFocus();
+            if (excluded.Contains(MacNative.ProcessName(pid))) return false;
+            string? role = MacNative.ReadAttribute(current, roleProperty);
+            if (role is not ("AXTextField" or "AXTextArea" or "AXComboBox") ||
+                MacNative.ReadAttribute(current, subroleProperty) == "AXSecureTextField" ||
+                MacNative.AXUIElementIsAttributeSettable(current, valueProperty, out byte editable) != 0 || editable == 0)
+                return false;
+            focus = current;
+            current = 0;
+            focusProcess = pid;
+            alphabet = layout;
+            return true;
+        }
+        finally { if (current != 0) MacNative.CFRelease(current); }
+    }
+
+    private bool SameFocus()
+    {
+        nint current = MacNative.Copy(system, focusProperty);
+        if (current == 0) return false;
+        try { return MacNative.CFEqual(current, focus) && MacNative.ReadAttribute(current, subroleProperty) != "AXSecureTextField"; }
+        finally { MacNative.CFRelease(current); }
+    }
+
+    private void SwitchAndRefresh(Alphabet target)
+    {
+        SwitchLayout(target);
+        alphabet = MacNative.Layout(sourceLanguages);
+    }
+
+    private void ClearText()
+    {
+        word.Clear();
+        previous = "";
+        ignoreWord = false;
+        lastEdit = null;
+        completed = null;
+        pending = null;
+    }
+
+    private void ReleaseFocus()
+    {
+        if (focus != 0) MacNative.CFRelease(focus);
+        focus = 0;
+        focusProcess = 0;
+    }
+
+    private void Disconnect()
+    {
+        ClearText();
+        ReleaseFocus();
+        if (source != 0)
+        {
+            MacNative.CFRunLoopRemoveSource(MacNative.CFRunLoopGetMain(), source, commonModes);
+            MacNative.CFRelease(source);
+            source = 0;
+        }
+        if (tap != 0)
+        {
+            MacNative.CFMachPortInvalidate(tap);
+            MacNative.CFRelease(tap);
+            tap = 0;
+        }
+    }
+
+    private static ulong MacModifiers(Shortcut shortcut) => ((shortcut.Modifiers & 1) != 0 ? MacNative.Option : 0) |
+        ((shortcut.Modifiers & 2) != 0 ? MacNative.Control : 0) | ((shortcut.Modifiers & 4) != 0 ? MacNative.Shift : 0);
+
+    private static uint VirtualKey(ushort macKey) => macKey switch
+    {
+        122 => 0x70, 120 => 0x71, 99 => 0x72, 118 => 0x73, 96 => 0x74, 97 => 0x75,
+        98 => 0x76, 100 => 0x77, 101 => 0x78, 109 => 0x79, 103 => 0x7A,
+        0 => 'A', 11 => 'B', 8 => 'C', 2 => 'D', 14 => 'E', 3 => 'F', 5 => 'G', 4 => 'H',
+        34 => 'I', 38 => 'J', 40 => 'K', 37 => 'L', 46 => 'M', 45 => 'N', 31 => 'O', 35 => 'P',
+        12 => 'Q', 15 => 'R', 1 => 'S', 17 => 'T', 32 => 'U', 9 => 'V', 13 => 'W', 7 => 'X', 16 => 'Y', 6 => 'Z',
+        29 => '0', 18 => '1', 19 => '2', 20 => '3', 21 => '4', 23 => '5',
+        22 => '6', 26 => '7', 28 => '8', 25 => '9', _ => 0
+    };
+
+    public void Dispose()
+    {
+        reconnect.Stop();
+        Disconnect();
+        foreach (nint value in new[] { system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty })
+            MacNative.CFRelease(value);
+    }
+}

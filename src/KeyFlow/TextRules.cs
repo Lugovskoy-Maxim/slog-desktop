@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+
+namespace KeyFlow;
+
+internal enum Alphabet { Other, English, Russian }
+
+internal sealed class TextRules
+{
+    private const string English = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./";
+    private const string Russian = "ёйцукенгшщзхъфывапролджэячсмитьбю.";
+    private const string EnglishShift = "~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
+    private const string RussianShift = "ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
+    private readonly WordLexicon en = new("en");
+    private readonly WordLexicon ru = new("ru");
+    private readonly ContextModel enContext = new("en");
+    private readonly ContextModel ruContext = new("ru");
+    private readonly HashSet<string> personal = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> expansions = new(StringComparer.Ordinal);
+
+    public int EnglishCount => en.Count;
+    public int RussianCount => ru.Count;
+    public int EnglishCorrectionCount => en.CorrectionCount;
+    public int RussianCorrectionCount => ru.CorrectionCount;
+    public int ContextPairCount => enContext.Count + ruContext.Count;
+    public int PersonalCount => personal.Count;
+
+    public void Configure(Preferences preferences)
+    {
+        personal.Clear();
+        foreach (var word in preferences.Words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            if (word.Length <= 60 && GetAlphabet(word) != Alphabet.Other) personal.Add(Normalize(word));
+        expansions.Clear();
+        foreach (var line in Lines(preferences.Replacements))
+            if (TryReadRule(line, out string trigger, out string value))
+                expansions[trigger] = value;
+    }
+
+    public static IEnumerable<string> Lines(string text) =>
+        text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    public static bool TryReadRule(string line, out string trigger, out string value)
+    {
+        int divider = line.IndexOf(" = ", StringComparison.Ordinal);
+        divider = divider >= 0 ? divider + 1 : line.IndexOf('=');
+        trigger = divider >= 0 ? line[..divider].Trim() : "";
+        value = divider >= 0 ? line[(divider + 1)..].Trim() : "";
+        return trigger.Length is > 0 and <= 64 && !trigger.Any(char.IsWhiteSpace) &&
+            value.Length is > 0 and <= 512;
+    }
+
+    public (string Text, Alphabet Layout)? Correct(string token, Alphabet source, Preferences preferences, string previousWord = "")
+    {
+        if (preferences.Expand && expansions.TryGetValue(token, out string? expansion))
+            return (expansion, Alphabet.Other);
+
+        if (token.Length < 2 || token.Any(char.IsDigit) || source == Alphabet.Other) return null;
+        string context = preferences.ContextualTypos && GetAlphabet(previousWord) == source ? ContextWord(previousWord) : "";
+        string word = token;
+        string suffix = "";
+        var target = source == Alphabet.Russian ? Alphabet.English : Alphabet.Russian;
+        var originalWords = Words(source);
+        var targetWords = Words(target);
+        while (word.Length >= 2)
+        {
+            string normalized = Normalize(word);
+            if (personal.Contains(normalized)) return null;
+            bool sameAlphabet = GetAlphabet(word) == source;
+            bool verified = sameAlphabet && IsVerified(originalWords, normalized, source);
+            int frequency = sameAlphabet ? originalWords.Frequency(normalized) : 0;
+            if (sameAlphabet && preferences.FixShift && word.Length >= 4 &&
+                char.IsUpper(word[0]) && char.IsUpper(word[1]) && word.Skip(2).All(char.IsLower) &&
+                (verified || frequency >= 30))
+                return (word[0] + word[1..].ToLowerInvariant() + suffix, Alphabet.Other);
+
+            if (verified) return null;
+
+            bool canFixTypo = preferences.AutoTypos && sameAlphabet && word.Length is >= 3 and <= 48 &&
+                (word.All(char.IsLower) || (char.IsUpper(word[0]) && word.Skip(1).All(char.IsLower)));
+            if (canFixTypo && originalWords.Correction(normalized) is { } direct)
+                return (MatchCase(word, direct) + suffix, Alphabet.Other);
+
+            if (preferences.AutoLayout)
+            {
+                string candidate = Convert(word, source);
+                if (candidate != word && GetAlphabet(candidate) == target &&
+                    !KnownBeforePunctuation(word, originalWords, source))
+                {
+                    string normalizedCandidate = Normalize(candidate);
+                    if (personal.Contains(normalizedCandidate) || ShouldSwitch(normalizedCandidate, target, targetWords, frequency))
+                        return (candidate + suffix, target);
+                }
+            }
+
+            if (canFixTypo && frequency < 30 && word.Length <= 32 &&
+                (word.Length >= 5 || (word.Length == 4 && context.Length != 0)) &&
+                Suggest(normalized, source, originalWords, context) is { } suggestion)
+                return (MatchCase(word, suggestion) + suffix, Alphabet.Other);
+
+            if (!".,!?;:".Contains(word[^1])) break;
+            suffix = word[^1] + suffix;
+            word = word[..^1];
+        }
+        return null;
+    }
+
+    public static Alphabet GetAlphabet(string text)
+    {
+        bool enLetter = false, ruLetter = false;
+        foreach (char original in text)
+        {
+            char ch = char.ToLowerInvariant(original);
+            if (ch is >= 'a' and <= 'z') enLetter = true;
+            else if (ch is >= 'а' and <= 'я' or 'ё') ruLetter = true;
+            else if (ch is not ('-' or '\'' or '’')) return Alphabet.Other;
+        }
+        return (enLetter, ruLetter) switch
+        {
+            (true, false) => Alphabet.English,
+            (false, true) => Alphabet.Russian,
+            _ => Alphabet.Other
+        };
+    }
+
+    public static Alphabet DominantAlphabet(string text)
+    {
+        int enLetters = 0, ruLetters = 0;
+        foreach (char ch in text)
+        {
+            switch (GetAlphabet(ch.ToString()))
+            {
+                case Alphabet.English: enLetters++; break;
+                case Alphabet.Russian: ruLetters++; break;
+            }
+        }
+        return enLetters == ruLetters ? Alphabet.Other :
+            enLetters > ruLetters ? Alphabet.English : Alphabet.Russian;
+    }
+
+    public static string Convert(string text, Alphabet source)
+    {
+        if (source == Alphabet.Other) return text;
+        bool isEnglish = source == Alphabet.English;
+        string from = isEnglish ? English : Russian;
+        string to = isEnglish ? Russian : English;
+        string fromShift = isEnglish ? EnglishShift : RussianShift;
+        string toShift = isEnglish ? RussianShift : EnglishShift;
+        var result = new StringBuilder(text.Length);
+        foreach (char ch in text)
+        {
+            int index = from.IndexOf(ch);
+            if (index >= 0)
+            {
+                result.Append(to[index]);
+                continue;
+            }
+            index = fromShift.IndexOf(ch);
+            result.Append(index >= 0 ? toShift[index] : ch);
+        }
+        return result.ToString();
+    }
+
+    public static string ToggleCase(string text) =>
+        text.Any(char.IsLower) ? text.ToUpperInvariant() : text.ToLowerInvariant();
+
+    private WordLexicon Words(Alphabet language) => language == Alphabet.English ? en : ru;
+
+    private static string Normalize(string word) => word.ToLowerInvariant().Replace('’', '\'');
+
+    public static string ContextWord(string text)
+    {
+        int space = text.LastIndexOf(' ');
+        string word = space >= 0 ? text[(space + 1)..] : text;
+        return word.Length <= 32 && GetAlphabet(word) != Alphabet.Other ? Normalize(word) : "";
+    }
+
+    private static string MatchCase(string original, string replacement) =>
+        char.IsUpper(original[0]) ? char.ToUpperInvariant(replacement[0]) + replacement[1..] : replacement;
+
+    private static bool IsVerified(WordLexicon words, string normalized, Alphabet alphabet) =>
+        words.HasForm(normalized) || (alphabet == Alphabet.Russian && normalized.Contains('ё') &&
+            words.HasForm(normalized.Replace('ё', 'е')));
+
+    private bool KnownBeforePunctuation(string word, WordLexicon words, Alphabet source)
+    {
+        string stem = word.TrimEnd('.', ',', '!', '?', ';', ':');
+        if (stem.Length == word.Length || GetAlphabet(stem) != source) return false;
+        string key = Normalize(stem);
+        return personal.Contains(key) || IsVerified(words, key, source) || words.Frequency(key) >= 30;
+    }
+
+    private static bool ShouldSwitch(string candidate, Alphabet target, WordLexicon words, int sourceFrequency)
+    {
+        int frequency = words.Frequency(candidate);
+        bool verified = IsVerified(words, candidate, target);
+        // Occurrence counts admit current jargon but a noisy corpus match must not displace a known word.
+        if (sourceFrequency >= 30)
+            return verified && frequency >= 1000 && frequency >= 60L * sourceFrequency;
+        return frequency >= (candidate.Length <= 3 ? 100 : 30) ||
+            (verified && (frequency >= 8 || candidate.Length >= 5));
+    }
+
+    private string? Suggest(string word, Alphabet language, WordLexicon words, string previous)
+    {
+        string letters = language == Alphabet.English ? "abcdefghijklmnopqrstuvwxyz" : "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+        var model = language == Alphabet.English ? enContext : ruContext;
+        var candidates = new Dictionary<string, (long Score, int Support)>(StringComparer.Ordinal);
+        for (int i = 0; i <= word.Length; i++)
+        {
+            foreach (char ch in letters) AddCandidate(word.Insert(i, ch.ToString()), 2);
+            if (i == word.Length) break;
+            AddCandidate(word.Remove(i, 1), 2);
+            foreach (char ch in letters)
+                if (ch != word[i]) AddCandidate(word[..i] + ch + word[(i + 1)..], 1);
+            if (i + 1 < word.Length)
+                AddCandidate(word[..i] + word[i + 1] + word[i] + word[(i + 2)..], 3);
+        }
+        var best = candidates.Where(candidate => candidate.Value.Score > 0)
+            .OrderByDescending(candidate => candidate.Value.Score).Take(2).ToArray();
+        var known = best.Length > 0 && best[0].Value.Score == long.MaxValue;
+        if (!known && previous.Length != 0)
+        {
+            var contextual = candidates.OrderByDescending(candidate => candidate.Value.Support).Take(2).ToArray();
+            if (contextual.Length > 0 && contextual[0].Value.Support >= 8 &&
+                (contextual.Length == 1 || contextual[0].Value.Support >= 4 * contextual[1].Value.Support))
+                return contextual[0].Key;
+        }
+        return word.Length >= 5 && best.Length > 0 &&
+            (best.Length == 1 || best[0].Value.Score / 8 >= best[1].Value.Score) ? best[0].Key : null;
+
+        void AddCandidate(string candidate, int weight)
+        {
+            if (candidate == word) return;
+            if (personal.Contains(candidate))
+            {
+                candidates[candidate] = (long.MaxValue, 0);
+                return;
+            }
+            int count = words.Frequency(candidate);
+            int support = previous.Length != 0 ? model.Support(previous, candidate) : 0;
+            if ((count < 450 && support < 3) || !IsVerified(words, candidate, language)) return;
+            long score = count >= 450 ? (long)weight * count : 0;
+            candidates[candidate] = (Math.Max(candidates.GetValueOrDefault(candidate).Score, score), support);
+        }
+    }
+}

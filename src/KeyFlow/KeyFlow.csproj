@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Slog</AssemblyName>
+    <RootNamespace>KeyFlow</RootNamespace>
+    <Product>Слог</Product>
+    <Version>2.0.0</Version>
+    <ApplicationIcon>Data/KeyFlow.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Data/*.gz;Data/ru-typos.tsv;Data/KeyFlow.ico" />
+    <Resource Include="Data/KeyFlow.ico" />
+  </ItemGroup>
+</Project>

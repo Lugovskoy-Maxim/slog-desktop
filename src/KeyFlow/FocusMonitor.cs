@@ -1,0 +1,110 @@
+using System;
+using System.ComponentModel;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Automation;
+
+namespace KeyFlow;
+
+internal sealed class FocusMonitor : IDisposable
+{
+    private sealed record Observation(WindowFocus Focus, string Process, bool Editable, int Version);
+    private Observation? current;
+    private int version;
+    private readonly CancellationTokenSource stop = new();
+
+    public FocusMonitor() => _ = Task.Run(ObserveAsync);
+
+    public void Invalidate()
+    {
+        Interlocked.Increment(ref version);
+        Volatile.Write(ref current, null);
+    }
+
+    public bool Allows(WindowFocus focus, Func<string, bool> excluded)
+    {
+        var snapshot = Volatile.Read(ref current);
+        return snapshot is { Editable: true } && snapshot.Version == Volatile.Read(ref version) &&
+            focus.SameControl(snapshot.Focus) && !excluded(snapshot.Process);
+    }
+
+    private async Task ObserveAsync()
+    {
+        try
+        {
+            string process = "";
+            uint previousPid = 0;
+            while (!stop.IsCancellationRequested)
+            {
+                int before = Volatile.Read(ref version);
+                WindowFocus focus = Win32.Focus();
+                if (focus.Process != previousPid)
+                {
+                    process = Win32.ProcessName(focus.Process);
+                    previousPid = focus.Process;
+                }
+                bool allowed = process.Length != 0 && Editable(focus);
+                if (before == Volatile.Read(ref version) && focus.SameControl(Win32.Focus()))
+                    Volatile.Write(ref current, new Observation(focus, process, allowed, before));
+                await Task.Delay(75, stop.Token);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private static bool Editable(WindowFocus focus)
+    {
+        if (focus.Control == 0 || focus.Process == Environment.ProcessId) return false;
+        try
+        {
+            var element = AutomationElement.FocusedElement;
+            if (element is null || element.Current.ProcessId != (int)focus.Process ||
+                !element.Current.IsEnabled || IsProtected(element, focus)) return false;
+            bool isEdit = element.Current.ControlType == ControlType.Edit;
+            if (isEdit && element.TryGetCurrentPattern(ValuePattern.Pattern, out var value))
+                return !((ValuePattern)value).Current.IsReadOnly;
+            if (!isEdit && element.Current.ControlType != ControlType.Document) return false;
+            if (!element.TryGetCurrentPattern(TextPattern.Pattern, out var text)) return false;
+            var readOnly = ((TextPattern)text).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+            return readOnly is false || (isEdit && readOnly == AutomationElement.NotSupported);
+        }
+        catch (Exception error) when (error is ElementNotAvailableException or InvalidOperationException or COMException or Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsProtected(AutomationElement element, WindowFocus focus)
+    {
+        if (element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty) is not false) return true;
+        string windowClass = Win32.WindowClass(focus.Control);
+        return (windowClass.Equals("Edit", StringComparison.OrdinalIgnoreCase) ||
+                windowClass.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) &&
+                (Win32.GetWindowStyle(focus.Control) & 0x20) != 0;
+    }
+
+    public static (bool Safe, string Text) Selection(WindowFocus focus)
+    {
+        try
+        {
+            var element = AutomationElement.FocusedElement;
+            if (element is null || element.Current.ProcessId != (int)focus.Process ||
+                IsProtected(element, focus) || !Editable(focus)) return (false, "");
+            if (!element.TryGetCurrentPattern(TextPattern.Pattern, out var state)) return (false, "");
+            var ranges = ((TextPattern)state).GetSelection();
+            if (ranges.Length == 0) return (true, "");
+            if (ranges.Length != 1) return (false, "");
+            var range = ranges[0];
+            string text = range.GetText(4001);
+            return text.Length <= 4000 ? (true, text) : (false, "");
+        }
+        catch (Exception error) when (error is ElementNotAvailableException or InvalidOperationException or COMException or Win32Exception)
+        {
+            return (false, "");
+        }
+    }
+
+    public void Dispose() => stop.Cancel();
+}

@@ -1,0 +1,61 @@
+Слог — встроенные словари RU и EN
+
+Русские словоформы
+
+Словарь ru_RU из LibreOffice Dictionaries, Alexander I. Lebedev (1997–2008).
+https://github.com/LibreOffice/dictionaries/tree/79195b017e6d70151337856c59e7d13d311d6630/ru_RU
+
+ru.words.gz — изменённая версия. Из ru_RU.dic выделены основы, к ним применены
+суффиксальные правила ru_RU.aff. Формы нормализованы, отфильтрованы по алфавиту,
+дополнены современными терминами и упакованы в индекс KeyFlow.
+Полный текст уведомления в licenses/ru-LibreOffice.txt.
+
+Английские словоформы
+
+English Speller Database (SCOWL), Kevin Atkinson (2000–2026), релиз 2026.02.25.
+https://wordlist.aspell.net/
+https://github.com/en-wl/wordlist-diff/tree/rel-2026.02.25
+
+en.words.gz содержит объединение американского и британского списков large
+после нормализации, добавления терминологии и удаления дублей.
+Условия в licenses/en-SCOWL.txt.
+
+Опечатки
+
+en.typos.gz — изменённая версия английского списка codespell v2.4.3.
+Оставлены записи с единственным исправлением, которое есть в SCOWL. Коррекции
+слов, уже распознаваемых словарём, исключены. Исходный список производен
+от английской Википедии и опубликован на условиях CC BY-SA 3.0.
+https://github.com/codespell-project/codespell/tree/v2.4.3/codespell_lib/data
+https://creativecommons.org/licenses/by-sa/3.0/
+
+Частоты
+
+Источник: FrequencyWords, Hermit Dave (2018).
+https://github.com/hermitdave/FrequencyWords
+https://github.com/hermitdave/FrequencyWords/tree/525f9b560de45753a5ea01069454e72e9aa541c6/content/2018
+
+Списки en_full.txt и ru_full.txt основаны на OpenSubtitles 2018.
+https://opus.nlpl.eu/OpenSubtitles/corpus/version/OpenSubtitles
+
+en.freq.gz и ru.freq.gz содержат отфильтрованные записи этих списков.
+Списки слов и частот доступны на условиях
+Creative Commons Attribution-ShareAlike 4.0 International.
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Языковая модель контекста
+
+en.context.gz и ru.context.gz содержат статистику соседних слов,
+вычисленную из 2 042 101 английского и 1 242 096 русских предложений Tatoeba.
+Тексты принадлежат участникам Tatoeba и доступны на условиях CC BY 2.0 France.
+Сохранены хеши сочетаний и счётчики, исходные предложения в сборку не включены.
+https://tatoeba.org/en/downloads
+https://downloads.tatoeba.org/exports/per_language/eng/
+https://downloads.tatoeba.org/exports/per_language/rus/
+https://creativecommons.org/licenses/by/2.0/fr/
+
+Среда выполнения и интерфейс
+
+Сборки поставляются со средой .NET. Приложение для macOS использует Avalonia
+и SkiaSharp. Уведомления об этих компонентах находятся в каталоге licenses/
+и в архиве Slog-Third-Party-Notices.zip на странице релиза.

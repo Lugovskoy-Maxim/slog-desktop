@@ -1,0 +1,52 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Слог" Manufacturer="Slog" Version="2.0.0" Language="1049" Codepage="1251"
+           UpgradeCode="4FA99D57-7CF8-4B44-9C54-6A7037DF3701" Scope="perUser" InstallerVersion="500"
+           Compressed="yes">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="На компьютере уже установлена более новая версия Слога." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="SlogIcon" SourceFile="$(var.ProjectRoot)\src\KeyFlow\Data\KeyFlow.ico" />
+    <Property Id="ARPPRODUCTICON" Value="SlogIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="SLOG_WINDOWS_BUILD" Secure="yes">
+      <RegistrySearch Id="RealWindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND SLOG_WINDOWS_BUILD &gt;= 10240)" Message="Для Слога требуется Windows 10 x64 или новее." />
+    <CustomAction Id="CloseInstalledSlog" Directory="InstallFolder" ExeCommand="&quot;[InstallFolder]Slog.exe&quot; --exit" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CloseInstalledSlog" Before="InstallValidate" Condition="Installed OR WIX_UPGRADE_DETECTED" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="InstallFolder" Name="Slog">
+          <Component Id="Application" Guid="802E00E2-534D-4CAE-A08A-2BF4CF70F4B2">
+            <RegistryValue Root="HKCU" Key="Software\Slog\Installer" Name="Installed" Value="1" Type="integer" KeyPath="yes" />
+            <File Id="SlogExe" Source="$(var.PublishDir)\Slog.exe" />
+            <File Source="$(var.ProjectRoot)\README.md" />
+            <File Source="$(var.ProjectRoot)\NOTICE.txt" />
+            <File Source="$(var.ProjectRoot)\licenses\ru-LibreOffice.txt" />
+            <File Source="$(var.ProjectRoot)\licenses\en-SCOWL.txt" />
+          </Component>
+          <Component Id="Startup" Guid="964594F5-8AB9-4057-90B0-F04EFFEEE5BA">
+            <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="Slog"
+                           Value="&quot;[#SlogExe]&quot; --background" Type="string" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="8BBB3298-4650-4B08-9A59-43B2652E28C1">
+        <Shortcut Id="SlogShortcut" Name="Слог" Target="[#SlogExe]" WorkingDirectory="InstallFolder" Icon="SlogIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Slog\Installer" Name="StartMenu" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Slog" Title="Слог" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="Startup" />
+    </Feature>
+  </Package>
+</Wix>
