@@ -140,6 +140,14 @@ internal static class Win32
         return new(foreground, info.Focus, process, GetKeyboardLayout(thread));
     }
 
+    internal static nint ForegroundLayout()
+    {
+        nint foreground = GetForegroundWindow();
+        if (foreground == 0) return 0;
+        uint thread = GetWindowThreadProcessId(foreground, out _);
+        return thread != 0 ? GetKeyboardLayout(thread) : 0;
+    }
+
     internal static string WindowClass(nint hwnd)
     {
         var buffer = new StringBuilder(128);

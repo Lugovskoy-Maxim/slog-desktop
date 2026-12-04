@@ -23,6 +23,21 @@ public partial class App : Application
         try
         {
 #if DEBUG
+            if (e.Args is ["--verify-updater", var updaterReport])
+            {
+                Shutdown(await UpdateVerification.VerifyAsync(updaterReport));
+                return;
+            }
+            if (e.Args is ["--verify-live-upgrade", var upgradeReport])
+            {
+                Shutdown(await UpdateVerification.VerifyLiveUpgradeAsync(upgradeReport));
+                return;
+            }
+            if (e.Args is ["--verify-demo", var demoReport])
+            {
+                Shutdown(new Verification(new TextRules()).VerifyDemo(demoReport));
+                return;
+            }
             if (e.Args is ["--render-preview", var imagePath])
             {
                 new Verification(new TextRules()).RenderPreview(imagePath);

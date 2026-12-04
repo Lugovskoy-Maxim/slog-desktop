@@ -1,4 +1,5 @@
 using System.Text;
+using System.Globalization;
 using Avalonia.Threading;
 using KeyFlow;
 
@@ -6,15 +7,16 @@ namespace Slog.Mac;
 
 internal sealed class MacInput : IDisposable
 {
-    private sealed record Edit(string Before, string After, Alphabet Layout);
+    private sealed record Edit(string Before, string After, string Tail, Alphabet RestoreLayout, Alphabet AppliedLayout);
     private sealed record CompletedWord(string Value, string Tail);
+    private const int UndoTailLimit = 128;
     private readonly TextRules rules;
     private readonly MacNative.EventCallback callback;
     private readonly DispatcherTimer reconnect;
     private readonly StringBuilder word = new(64);
     private readonly HashSet<string> excluded = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<ushort> intercepted = [];
-    private readonly nint system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty;
+    private readonly nint system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty, selectedRange, stringForRange;
     private readonly nint commonModes, sourceLanguages, sourceType, keyboardLayout;
     private Preferences settings;
     private nint tap, source, focus;
@@ -24,6 +26,7 @@ internal sealed class MacInput : IDisposable
     private bool ignoreWord;
     private Edit? lastEdit;
     private CompletedWord? completed;
+    private CompletedWord? precedingLetter;
     private ActionId? pending;
     private string lastStatus = "";
 
@@ -44,6 +47,8 @@ internal sealed class MacInput : IDisposable
         subroleProperty = MacNative.Constant("AXSubrole");
         valueProperty = MacNative.Constant("AXValue");
         selectionProperty = MacNative.Constant("AXSelectedText");
+        selectedRange = MacNative.Constant("AXSelectedTextRange");
+        stringForRange = MacNative.Constant("AXStringForRange");
         commonModes = MacNative.CommonModes();
         sourceLanguages = MacNative.InputSourceConstant("kTISPropertyInputSourceLanguages");
         sourceType = MacNative.InputSourceConstant("kTISPropertyInputSourceType");
@@ -80,6 +85,8 @@ internal sealed class MacInput : IDisposable
 
     public void SwitchLayout(Alphabet target) =>
         MacNative.SwitchLayout(target, sourceLanguages, sourceType, keyboardLayout);
+
+    public Alphabet ActiveLayout() => MacNative.Layout(sourceLanguages);
 
     private void Connect()
     {
@@ -153,6 +160,7 @@ internal sealed class MacInput : IDisposable
                 return 0;
             }
             pending = null;
+            if (key == 49 && flags == MacNative.Control) return input;
             if (!settings.Enabled || (flags & (MacNative.Control | MacNative.Option | MacNative.Command)) != 0 ||
                 key is 36 or 48 or 53 or >= 115 and <= 126 || !RefreshFocus(out int pid) || pid == Environment.ProcessId)
             {
@@ -162,23 +170,26 @@ internal sealed class MacInput : IDisposable
 
             if (key == 51)
             {
-                lastEdit = null;
+                lastEdit = lastEdit is { Tail.Length: > 0 } edit ? edit with { Tail = edit.Tail[..^1] } : null;
                 completed = null;
                 if (word.Length > 0) word.Length--;
-                else { previous = ""; ignoreWord = true; }
+                else { previous = ""; precedingLetter = null; ignoreWord = true; }
                 return input;
             }
             if (key == 49 && flags == 0) return FinishWord() ? 0 : input;
 
             char character = MacNative.ReadCharacter(input);
-            lastEdit = null;
             completed = null;
             if (word.Length == 64 || character == '\0' || char.IsControl(character) || char.IsWhiteSpace(character))
             {
-                word.Clear();
+                ClearText();
                 ignoreWord = true;
             }
-            if (!ignoreWord) word.Append(character);
+            if (!ignoreWord)
+            {
+                word.Append(character);
+                AppendUndo(character);
+            }
         }
         catch { ClearText(); }
         return input;
@@ -190,19 +201,30 @@ internal sealed class MacInput : IDisposable
         if (word.Length == 0)
         {
             completed = completed is { Tail.Length: < 16 } finished ? finished with { Tail = finished.Tail + " " } : null;
-            lastEdit = null;
+            precedingLetter = precedingLetter is { Tail.Length: < 16 } letter ? letter with { Tail = letter.Tail + " " } : null;
+            AppendUndo(' ');
             return false;
         }
         string token = word.ToString();
         word.Clear();
-        lastEdit = null;
+        var deferred = precedingLetter;
         completed = new CompletedWord(token, " ");
+        precedingLetter = token.Length == 1 && settings.AutoLayout ? completed : null;
         var result = rules.Correct(token, alphabet, settings, previous);
         previous = TextRules.ContextWord(token);
-        if (result is not { } correction || correction.Text == token || !SameFocus()) return false;
-        if (!MacNative.Replace(token.Length, correction.Text + " ")) return false;
-        lastEdit = new Edit(token + " ", correction.Text + " ", alphabet);
-        completed = new CompletedWord(correction.Text, " ");
+        string original = token;
+        bool pair = false;
+        if (result is null && deferred is not null && rules.CorrectPrecedingLetter(deferred.Value, token, settings) is { } first)
+        {
+            pair = true;
+            original = deferred.Value + deferred.Tail + token;
+            result = (first + deferred.Tail + token, Alphabet.Other);
+        }
+        if (result is not { } correction || correction.Text == original) { AppendUndo(' '); return false; }
+        if (!SameFocus() || !MacNative.Replace(original.Length, correction.Text + " ")) { ClearText(); return false; }
+        lastEdit = new Edit(original, correction.Text, " ", alphabet, correction.Layout);
+        precedingLetter = null;
+        if (!pair) completed = new CompletedWord(correction.Text, " ");
         previous = TextRules.ContextWord(correction.Text);
         SwitchAndRefresh(correction.Layout);
         return true;
@@ -212,16 +234,18 @@ internal sealed class MacInput : IDisposable
     {
         if (!RefreshFocus(out int pid)) return;
         if (pid == Environment.ProcessId) { Dispatcher.UIThread.Post(() => LocalShortcut?.Invoke(action)); return; }
-        var selected = MacNative.ReadAttribute(focus, selectionProperty, 4_000);
-        if (selected is null) return;
         if (action == ActionId.Undo)
         {
-            if (selected.Length != 0 || lastEdit is not { } edit || !SameFocus()) return;
-            if (!MacNative.Replace(edit.After.Length, edit.Before)) return;
+            if (lastEdit is not { } edit || !SameFocus()) return;
+            string suffix = edit.After + edit.Tail;
+            if (!MacNative.MatchesBeforeCaret(focus, selectedRange, stringForRange, suffix) || !SameFocus() ||
+                !MacNative.Replace(StringInfo.ParseCombiningCharacters(suffix).Length, edit.Before + edit.Tail)) return;
             ClearText();
-            SwitchAndRefresh(edit.Layout);
+            if (alphabet == edit.AppliedLayout) SwitchAndRefresh(edit.RestoreLayout);
             return;
         }
+        var selected = MacNative.ReadAttribute(focus, selectionProperty, 4_000);
+        if (selected is null) return;
         string original = selected.Length > 0 ? selected : word.ToString();
         string tail = "";
         if (selected.Length == 0 && original.Length == 0 && completed is { } finished)
@@ -237,8 +261,10 @@ internal sealed class MacInput : IDisposable
         word.Clear();
         previous = tail.Length > 0 ? TextRules.ContextWord(replacement) : "";
         completed = tail.Length > 0 ? new CompletedWord(replacement, tail) : null;
-        lastEdit = new Edit(original + tail, replacement + tail, alphabet);
-        if (action == ActionId.Convert) SwitchAndRefresh(TextRules.DominantAlphabet(replacement));
+        precedingLetter = null;
+        Alphabet target = action == ActionId.Convert ? TextRules.DominantAlphabet(replacement) : Alphabet.Other;
+        lastEdit = new Edit(original, replacement, tail, alphabet, target);
+        if (target != Alphabet.Other) SwitchAndRefresh(target);
     }
 
     private bool RefreshFocus(out int pid)
@@ -254,7 +280,11 @@ internal sealed class MacInput : IDisposable
             {
                 // Check the subrole even if an application reuses its accessibility element.
                 if (MacNative.ReadAttribute(current, subroleProperty) == "AXSecureTextField") return false;
-                if (layout != alphabet) { ClearText(); alphabet = layout; }
+                if (layout != alphabet)
+                {
+                    if (word.Length != 0) { ClearText(); ignoreWord = true; }
+                    alphabet = layout;
+                }
                 return true;
             }
 
@@ -296,8 +326,12 @@ internal sealed class MacInput : IDisposable
         ignoreWord = false;
         lastEdit = null;
         completed = null;
+        precedingLetter = null;
         pending = null;
     }
+
+    private void AppendUndo(char character) =>
+        lastEdit = lastEdit is { Tail.Length: < UndoTailLimit } edit ? edit with { Tail = edit.Tail + character } : null;
 
     private void ReleaseFocus()
     {
@@ -342,7 +376,7 @@ internal sealed class MacInput : IDisposable
     {
         reconnect.Stop();
         Disconnect();
-        foreach (nint value in new[] { system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty })
+        foreach (nint value in new[] { system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty, selectedRange, stringForRange })
             MacNative.CFRelease(value);
     }
 }

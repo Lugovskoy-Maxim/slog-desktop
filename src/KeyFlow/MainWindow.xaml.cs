@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -10,6 +11,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
@@ -17,13 +19,13 @@ namespace KeyFlow;
 
 public partial class MainWindow : Window
 {
-    private sealed record DemoEdit(int Start, string Before, string After, Alphabet Layout);
+    private sealed record DemoEdit(int Start, string Before, string After, Alphabet RestoreLayout, Alphabet AppliedLayout);
 
     private static readonly IReadOnlyDictionary<ActionId, string> ActionNames = new Dictionary<ActionId, string>
     {
         [ActionId.Convert] = "Сменить раскладку выделения или последнего слова",
         [ActionId.ChangeCase] = "Изменить регистр выделения или последнего слова",
-        [ActionId.Undo] = "Отменить последнее исправление",
+        [ActionId.Undo] = "Отменить последнюю замену",
         [ActionId.Pause] = "Приостановить или возобновить Слог"
     };
 
@@ -33,6 +35,11 @@ public partial class MainWindow : Window
     private readonly Forms.NotifyIcon tray;
     private readonly Forms.ToolStripMenuItem pauseItem;
     private readonly Icon trayIcon;
+    private readonly DispatcherTimer layoutTimer;
+    private readonly DispatcherTimer updateTimer;
+    private readonly UpdateSession update = new(UpdatePlatform.WindowsX64);
+    private Icon? badge;
+    private string layoutLabel = "";
     private Preferences settings;
     private DemoEdit? demoEdit;
     private bool exiting;
@@ -49,7 +56,11 @@ public partial class MainWindow : Window
         input.ToggleRequested += ToggleEnabled;
         input.LocalShortcut = ApplyDemoShortcut;
         Demo.PreviewKeyDown += DemoKeyDown;
-        Demo.TextChanged += (_, _) => demoEdit = null;
+        Demo.TextChanged += (_, _) =>
+        {
+            if (demoEdit is { } edit && (edit.Start > Demo.Text.Length ||
+                !Demo.Text.AsSpan(edit.Start).StartsWith(edit.After, StringComparison.Ordinal))) demoEdit = null;
+        };
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("KeyFlow.Data.KeyFlow.ico")!;
         using var embedded = new Icon(stream);
         trayIcon = (Icon)embedded.Clone();
@@ -58,24 +69,78 @@ public partial class MainWindow : Window
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Открыть Слог", null, (_, _) => ShowFromTray());
         menu.Items.Add(pauseItem);
+        menu.Items.Add("Обновления", null, (_, _) => ShowUpdates());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => ExitApplication());
         tray = new Forms.NotifyIcon { Icon = trayIcon, ContextMenuStrip = menu, Visible = !testInput };
         tray.DoubleClick += (_, _) => ShowFromTray();
+        tray.BalloonTipClicked += (_, _) => ShowUpdates();
+        layoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        layoutTimer.Tick += (_, _) => UpdateLayoutBadge();
+        if (!testInput) layoutTimer.Start();
+
+        update.Changed += RefreshUpdate;
+        update.FoundAutomatically += version => tray.ShowBalloonTip(5000, "Обновление Слога",
+            $"Доступна версия {version}.", Forms.ToolTipIcon.Info);
+        updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        updateTimer.Tick += async (_, _) =>
+        {
+            updateTimer.Interval = TimeSpan.FromHours(6);
+            if (settings.AutoCheckUpdates) await update.CheckAsync(automatic: true);
+        };
+        if (!testInput) updateTimer.Start();
+        InstalledVersion.Text = $"Установленная версия {GitHubUpdates.CurrentVersion}";
+        RefreshUpdate();
 
         MyWords.Text = settings.Words;
         ReplacementEditor.Text = settings.Replacements;
         ExcludedApps.Text = settings.Exclusions;
         string? hotkeys = input.Configure(settings);
         RefreshOptions();
+        UpdateLayoutBadge();
         SetStatus(storage.Warning ?? input.HookWarning ?? hotkeys ?? $"Смена раскладки — {settings.Shortcuts[ActionId.Convert]}.");
     }
 
     private void Navigate(object sender, RoutedEventArgs e)
     {
         string? page = (sender as RadioButton)?.Tag as string;
-        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions })
+        SelectPage(page);
+    }
+
+    private void SelectPage(string? page)
+    {
+        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, Updates })
             panel.Visibility = panel.Name == page ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowUpdates()
+    {
+        ShowFromTray();
+        UpdateNav.IsChecked = true;
+        SelectPage(nameof(Updates));
+    }
+
+    private async void CheckForUpdate(object sender, RoutedEventArgs e) => await update.CheckAsync(automatic: false);
+
+    private async void ApplyUpdate(object sender, RoutedEventArgs e) => await update.DownloadAsync((path, version) =>
+    {
+        using var installer = WindowsUpdateInstaller.Start(path, version);
+        ExitApplication();
+    }, "Пакет проверен. Запускаю установщик…");
+
+    private void OpenGitHubRelease(object sender, RoutedEventArgs e)
+    {
+        string url = update.Release?.Page.AbsoluteUri ?? GitHubUpdates.Repository + "/releases";
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+        catch (Win32Exception) { SetStatus("Не удалось открыть страницу релизов."); }
+    }
+
+    private void RefreshUpdate()
+    {
+        UpdateMessage.Text = update.Message;
+        CheckUpdate.IsEnabled = !update.Busy;
+        InstallUpdate.IsEnabled = !update.Busy;
+        InstallUpdate.Visibility = update.Release?.Package is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Toggle(object sender, RoutedEventArgs e) => ToggleEnabled();
@@ -103,7 +168,7 @@ public partial class MainWindow : Window
             e.Handled = true;
     }
 
-    private bool CorrectDemoWord()
+    internal bool CorrectDemoWord()
     {
         if (!settings.Enabled || DemoExcluded || Demo.SelectionLength != 0) return false;
         var focus = Win32.Focus();
@@ -115,29 +180,36 @@ public partial class MainWindow : Window
         if (alphabet == Alphabet.Other) alphabet = focus.Alphabet;
         int previousEnd = start;
         while (previousEnd > 0 && Demo.Text[previousEnd - 1] == ' ') previousEnd--;
-        string context = Demo.Text[DemoWordStart(previousEnd)..previousEnd];
-        if (rules.Correct(word, alphabet, settings, context) is not { } result || result.Text == word) return false;
+        int previousStart = DemoWordStart(previousEnd);
+        string context = Demo.Text[previousStart..previousEnd];
+        var correction = rules.Correct(word, alphabet, settings, context);
+        string original = word;
+        if (correction is null && previousEnd < start && rules.CorrectPrecedingLetter(context, word, settings) is { } first)
+        {
+            correction = (first + Demo.Text[previousEnd..end], Alphabet.Other);
+            start = previousStart;
+            original = Demo.Text[start..end];
+        }
+        if (correction is not { } result || result.Text == original) return false;
         ReplaceDemoText(start, end - start, result.Text + " ");
-        demoEdit = new(start, word + " ", result.Text + " ", focus.Alphabet);
-        Win32.SwitchLayout(focus, result.Layout);
-        SetStatus($"Исправлено «{word}» → «{result.Text}».");
+        demoEdit = new(start, original + " ", result.Text + " ", focus.Alphabet, result.Layout);
+        if (focus.Process == Environment.ProcessId) Win32.SwitchLayout(focus, result.Layout);
+        SetStatus($"Исправлено «{original}» → «{result.Text}».");
         return true;
     }
 
     private void ApplyDemoShortcut(ActionId action)
     {
         if (!Demo.IsKeyboardFocused || DemoExcluded) return;
+        if (action == ActionId.Undo)
+        {
+            UndoDemo();
+            return;
+        }
+
         var focus = Win32.Focus();
         int start = Demo.SelectionStart;
         int length = Demo.SelectionLength;
-        if (action == ActionId.Undo)
-        {
-            if (demoEdit is not { } edit || length != 0 || start != edit.Start + edit.After.Length) return;
-            ReplaceDemoText(edit.Start, edit.After.Length, edit.Before);
-            Win32.SwitchLayout(focus, edit.Layout);
-            SetStatus("Последнее исправление отменено.");
-            return;
-        }
 
         string tail = "";
         if (length == 0)
@@ -155,9 +227,25 @@ public partial class MainWindow : Window
             TextRules.Convert(word, TextRules.DominantAlphabet(word));
         if (replacement == word) return;
         ReplaceDemoText(start, length + tail.Length, replacement + tail);
-        demoEdit = new(start, word + tail, replacement + tail, focus.Alphabet);
-        if (action == ActionId.Convert) Win32.SwitchLayout(focus, TextRules.DominantAlphabet(replacement));
+        Alphabet layout = action == ActionId.Convert ? TextRules.DominantAlphabet(replacement) : Alphabet.Other;
+        demoEdit = new(start, word + tail, replacement + tail, focus.Alphabet, layout);
+        Win32.SwitchLayout(focus, layout);
         SetStatus(action == ActionId.Convert ? "Раскладка текста исправлена." : "Регистр текста изменён.");
+    }
+
+    internal bool UndoDemo()
+    {
+        int caret = Demo.CaretIndex;
+        if (demoEdit is not { } edit || Demo.SelectionLength != 0 || caret < edit.Start + edit.After.Length ||
+            !Demo.Text.AsSpan(edit.Start).StartsWith(edit.After, StringComparison.Ordinal)) return false;
+        ReplaceDemoText(edit.Start, edit.After.Length, edit.Before);
+        Demo.CaretIndex = caret - edit.After.Length + edit.Before.Length;
+        demoEdit = null;
+        var focus = Win32.Focus();
+        if (focus.Process == Environment.ProcessId && focus.Alphabet == edit.AppliedLayout)
+            Win32.SwitchLayout(focus, edit.RestoreLayout);
+        SetStatus("Последнее исправление отменено.");
+        return true;
     }
 
     private int DemoWordStart(int end)
@@ -183,6 +271,7 @@ public partial class MainWindow : Window
             AutoLayout = AutoLayout.IsChecked == true,
             AutoTypos = AutoTypos.IsChecked == true,
             ContextualTypos = ContextTypos.IsChecked == true,
+            AutoCheckUpdates = AutoCheckUpdates.IsChecked == true,
             FixShift = FixShift.IsChecked == true,
             Expand = Expand.IsChecked == true
         }, "Настройки сохранены.");
@@ -327,10 +416,12 @@ public partial class MainWindow : Window
         RunDescription.Text = settings.Enabled ? "Исправления в поддерживаемых текстовых полях включены." : "Возобновите, чтобы снова применять исправления.";
         ToggleButton.Content = settings.Enabled ? "Приостановить" : "Возобновить";
         pauseItem.Text = (string)ToggleButton.Content;
-        tray.Text = RunState.Text;
+        UndoHint.Text = $"Отмена замены — {settings.Shortcuts[ActionId.Undo]}";
+        UpdateTrayText();
         AutoLayout.IsChecked = settings.AutoLayout;
         AutoTypos.IsChecked = settings.AutoTypos;
         ContextTypos.IsChecked = settings.ContextualTypos;
+        AutoCheckUpdates.IsChecked = settings.AutoCheckUpdates;
         ContextTypos.IsEnabled = settings.AutoTypos;
         FixShift.IsChecked = settings.FixShift;
         Expand.IsChecked = settings.Expand;
@@ -357,6 +448,24 @@ public partial class MainWindow : Window
             HotkeyRows.Children.Add(grid);
         }
     }
+
+    private void UpdateLayoutBadge()
+    {
+        string language = LayoutBadge.Label(Win32.ForegroundLayout());
+        if (language == layoutLabel) return;
+        layoutLabel = language;
+        if (tray.Visible)
+        {
+            var previous = badge;
+            badge = LayoutBadge.Create(language);
+            tray.Icon = badge;
+            previous?.Dispose();
+        }
+        UpdateTrayText();
+    }
+
+    private void UpdateTrayText() =>
+        tray.Text = $"Слог · {layoutLabel} · Отмена {settings.Shortcuts[ActionId.Undo]}";
 
     private void SetStatus(string message) => StatusText.Text = message;
 
@@ -390,10 +499,14 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        layoutTimer.Stop();
+        updateTimer.Stop();
+        update.Dispose();
         input.Dispose();
         tray.Visible = false;
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();
+        badge?.Dispose();
         trayIcon.Dispose();
         base.OnClosed(e);
     }

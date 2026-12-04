@@ -1,6 +1,7 @@
 #:property PublishAot=false
 
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.IO.Compression;
 
 if (args.Length != 4)
@@ -11,8 +12,10 @@ if (args.Length != 4)
 
 string root = Path.GetFullPath(args[0]);
 string native = Path.Combine(root, "Slog");
-if (!File.Exists(native) || !File.Exists(Path.Combine(root, "Slog.dll")))
+string assembly = Path.Combine(root, "Slog.dll");
+if (!File.Exists(native) || !File.Exists(assembly))
     throw new InvalidDataException("The macOS apphost and managed assembly are required.");
+string version = Version.Parse(FileVersionInfo.GetVersionInfo(assembly).FileVersion!).ToString(3);
 using var reader = new BinaryReader(File.OpenRead(native));
 if (reader.ReadUInt32() != 0xFEEDFACF) throw new InvalidDataException("The apphost is not a 64-bit Mach-O binary.");
 uint architecture = reader.ReadUInt32();
@@ -64,7 +67,7 @@ using (var icon = iconEntry.Open())
 var plist = zip.CreateEntry(bundle + "Info.plist");
 plist.ExternalAttributes = 0x81A4 << 16;
 using (var writer = new StreamWriter(plist.Open()))
-    writer.Write("""
+    writer.Write($"""
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0"><dict>
@@ -74,8 +77,8 @@ using (var writer = new StreamWriter(plist.Open()))
           <key>CFBundleExecutable</key><string>Slog</string>
           <key>CFBundlePackageType</key><string>APPL</string>
           <key>CFBundleIconFile</key><string>Slog.icns</string>
-          <key>CFBundleShortVersionString</key><string>2.0.0</string>
-          <key>CFBundleVersion</key><string>2</string>
+          <key>CFBundleShortVersionString</key><string>{version}</string>
+          <key>CFBundleVersion</key><string>{version}</string>
           <key>LSMinimumSystemVersion</key><string>14.0</string>
           <key>LSMultipleInstancesProhibited</key><true/>
           <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>

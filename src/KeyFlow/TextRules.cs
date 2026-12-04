@@ -51,6 +51,23 @@ internal sealed class TextRules
             value.Length is > 0 and <= 512;
     }
 
+    public string? CorrectPrecedingLetter(string letter, string following, Preferences preferences)
+    {
+        if (!preferences.AutoLayout || letter.Length != 1 || personal.Contains(Normalize(letter))) return null;
+        string next = following.TrimEnd('.', ',', '!', '?', ';', ':');
+        var source = GetAlphabet(letter);
+        var target = GetAlphabet(next);
+        if (source == Alphabet.Other || target == Alphabet.Other || source == target || next.Length < 2) return null;
+
+        string candidate = Convert(letter, source);
+        string key = Normalize(candidate);
+        string shortWords = target == Alphabet.Russian ? "авикосуя" : "ai";
+        if (key.Length != 1 || !shortWords.Contains(key[0])) return null;
+        var model = target == Alphabet.Russian ? ruContext : enContext;
+        if (model.Support(key, Normalize(next)) < 8) return null;
+        return target == Alphabet.English && key == "i" ? "I" : candidate;
+    }
+
     public (string Text, Alphabet Layout)? Correct(string token, Alphabet source, Preferences preferences, string previousWord = "")
     {
         if (preferences.Expand && expansions.TryGetValue(token, out string? expansion))

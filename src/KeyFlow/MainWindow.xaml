@@ -122,6 +122,7 @@
                     <RadioButton Style="{StaticResource Nav}" Content="Автозамены" Tag="Replacements" Click="Navigate" GroupName="Main" />
                     <RadioButton Style="{StaticResource Nav}" Content="Горячие клавиши" Tag="Shortcuts" Click="Navigate" GroupName="Main" />
                     <RadioButton Style="{StaticResource Nav}" Content="Исключения" Tag="Exclusions" Click="Navigate" GroupName="Main" />
+                    <RadioButton x:Name="UpdateNav" Style="{StaticResource Nav}" Content="Обновления" Tag="Updates" Click="Navigate" GroupName="Main" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -141,6 +142,7 @@
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock x:Name="RunState" FontSize="19" FontWeight="SemiBold" />
                                     <TextBlock x:Name="RunDescription" Style="{StaticResource Caption}" Margin="0,4,10,0" />
+                                    <TextBlock x:Name="UndoHint" Style="{StaticResource Caption}" Margin="0,4,10,0" />
                                 </StackPanel>
                                 <Button x:Name="ToggleButton" Grid.Column="1" Style="{StaticResource Primary}" Click="Toggle" VerticalAlignment="Center" />
                             </Grid>
@@ -233,6 +235,23 @@
                                     <Button Content="Выбрать EXE" Click="PickProgram" Margin="0,0,8,0" />
                                     <Button Content="Сохранить" Style="{StaticResource Primary}" Click="SaveExclusions" />
                                 </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="Updates" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource Title}" Text="Обновления" />
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="InstalledVersion" Style="{StaticResource Section}" />
+                                <TextBlock x:Name="UpdateMessage" Style="{StaticResource Caption}" Margin="0,0,0,16"
+                                           AutomationProperties.LiveSetting="Polite" />
+                                <CheckBox x:Name="AutoCheckUpdates" Content="Автоматически проверять наличие новых версий" Click="OptionsChanged" />
+                                <WrapPanel>
+                                    <Button x:Name="CheckUpdate" Content="Проверить сейчас" Click="CheckForUpdate" Margin="0,0,8,5" />
+                                    <Button x:Name="InstallUpdate" Content="Скачать и установить" Style="{StaticResource Primary}" Click="ApplyUpdate" Margin="0,0,8,5" />
+                                    <Button Content="Релизы GitHub" Click="OpenGitHubRelease" Margin="0,0,0,5" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

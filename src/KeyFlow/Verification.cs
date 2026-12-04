@@ -25,6 +25,26 @@ internal sealed class Verification(TextRules rules)
         return passed ? 0 : 1;
     }
 
+    public int VerifyDemo(string path)
+    {
+        var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "Slog-test", Guid.NewGuid().ToString("N")));
+        var window = new MainWindow(rules, store, testInput: true) { ShowActivated = false };
+        window.Show();
+        try
+        {
+            window.Demo.Text = "Z хочу";
+            window.Demo.CaretIndex = window.Demo.Text.Length;
+            Check("mixed layout in the real demo editor", window.CorrectDemoWord() && window.Demo.Text == "Я хочу ");
+            window.Demo.AppendText("чтобы ты все исправил");
+            window.Demo.CaretIndex = window.Demo.Text.Length;
+            Check("undo preserves the rest of the sentence", window.UndoDemo() && window.Demo.Text == "Z хочу чтобы ты все исправил");
+            Check("edit can only be undone once", !window.UndoDemo());
+        }
+        finally { window.AllowClose(); window.Close(); }
+        File.WriteAllLines(path, report);
+        return passed ? 0 : 1;
+    }
+
     public void RenderPreview(string path)
     {
         var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "Slog-preview", Guid.NewGuid().ToString("N")));
@@ -88,6 +108,14 @@ internal sealed class Verification(TextRules rules)
             await Prepare("black teaa");
             Win32.InjectTestKeys([.. Tap(0x20)]);
             await WaitFor("black tea ", "demo uses the model for text already in the field");
+
+            await Prepare("Z хочу");
+            Win32.InjectTestKeys([.. Tap(0x20)]);
+            await WaitFor("Я хочу ", "demo fixes a preceding wrong-layout letter");
+            window.Demo.AppendText("всё исправить");
+            window.Demo.CaretIndex = window.Demo.Text.Length;
+            Hotkey(0x73);
+            await WaitFor("Z хочу всё исправить", "demo undo preserves text typed after the replacement");
 
             await Prepare("");
             Win32.InjectTestKeys([.. Tap(0x47, 0x48, 0x42, 0x44, 0x54, 0x4E)]);
@@ -209,6 +237,15 @@ internal sealed class Verification(TextRules rules)
         Expected("teaa", Alphabet.English, "tea", "black");
         Expected("teaa", Alphabet.English, "team", "football");
         Expected("доом", Alphabet.Russian, "дом", "новый");
+        Check("capital letter corrected by the following Russian word", rules.CorrectPrecedingLetter("Z", "хочу", settings) == "Я");
+        Check("lowercase and punctuation preserved by context", rules.CorrectPrecedingLetter("z", "хочу!", settings) == "я");
+        Check("English pronoun corrected by the following English word", rules.CorrectPrecedingLetter("ш", "want", settings) == "I");
+        Check("same-language initials and mathematical variables stay intact",
+            rules.CorrectPrecedingLetter("Z", "axis", settings) is null && rules.CorrectPrecedingLetter("x", "равно", settings) is null);
+        rules.Configure(settings with { Words = "Z" });
+        Check("personal dictionary protects a single-letter token", rules.CorrectPrecedingLetter("Z", "хочу", settings) is null);
+        rules.Configure(settings);
+        Check("layout badges identify RU and EN", LayoutBadge.Label(0x0419) == "RU" && LayoutBadge.Label(0x0409) == "EN");
         Check("disabling contextual model keeps a four-letter ambiguous typo unchanged",
             rules.Correct("teaa", Alphabet.English, settings with { ContextualTypos = false }, "black") is null);
 
@@ -269,6 +306,25 @@ internal sealed class Verification(TextRules rules)
             await Task.Delay(550);
             string context = await ReadExternalText();
             Check($"model correction in separate process (got [{context}])", context == "black tea ");
+
+            Win32.InjectTestKeys(0x11, 0x41, 0x141, 0x111);
+            await Task.Delay(220);
+            Win32.InjectTestKeys(0x10, 0x5A, 0x15A, 0x110, 0x20, 0x120);
+            await Task.Delay(220);
+            Check("single letter stays unchanged until next word", await ReadExternalText() == "Z ");
+            Win32.SwitchLayout(Win32.Focus(), Alphabet.Russian);
+            await Task.Delay(300);
+            Win32.InjectTestKeys([.. Tap(0xDB, 0x4A, 0x58, 0x45, 0x20)]);
+            await Task.Delay(450);
+            string mixed = await ReadExternalText();
+            Check($"correction survives a layout switch in separate process (got [{mixed}])", mixed == "Я хочу ");
+
+            Win32.InjectTestKeys([.. Tap(0x44, 0x43, 0x54, 0x20)]);
+            await Task.Delay(180);
+            Hotkey(0x73);
+            await Task.Delay(440);
+            string undone = await ReadExternalText();
+            Check($"undo retains words typed later in separate process (got [{undone}])", undone == "Z хочу все ");
         }
         finally
         {

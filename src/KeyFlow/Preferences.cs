@@ -16,6 +16,7 @@ internal sealed record Preferences
     public bool ContextualTypos { get; set; } = true;
     public bool FixShift { get; set; } = true;
     public bool Expand { get; set; } = true;
+    public bool AutoCheckUpdates { get; set; } = true;
     public string Words { get; set; } = "";
     public string Replacements { get; set; } = "(c) = ©\n(r) = ®\n<< = «\n>> = »\n-- = —";
     public string Exclusions { get; set; } = "";

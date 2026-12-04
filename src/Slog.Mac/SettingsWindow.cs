@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -5,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using KeyFlow;
 
 namespace Slog.Mac;
@@ -17,7 +20,7 @@ internal sealed class SettingsWindow : Window
     private static readonly (ActionId Id, string Title)[] Actions =
     [
         (ActionId.Convert, "Исправить раскладку"), (ActionId.ChangeCase, "Изменить регистр"),
-        (ActionId.Undo, "Отменить исправление"), (ActionId.Pause, "Приостановить или возобновить")
+        (ActionId.Undo, "Отменить последнюю замену"), (ActionId.Pause, "Приостановить или возобновить")
     ];
 
     private readonly TextRules rules;
@@ -26,12 +29,21 @@ internal sealed class SettingsWindow : Window
     private readonly MacInput? input;
     private readonly TrayIcon tray;
     private readonly NativeMenuItem trayToggle;
+    private readonly NativeMenuItem trayUpdates;
+    private readonly DispatcherTimer layoutTimer;
+    private readonly DispatcherTimer updateTimer;
+    private readonly UpdateSession update = new(RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+        ? UpdatePlatform.MacAppleSilicon : UpdatePlatform.MacIntel);
+    private readonly Dictionary<Alphabet, WindowIcon> layoutIcons = [];
     private readonly ContentControl page = new();
     private readonly StackPanel nav = new() { Spacing = 5 };
     private readonly TextBlock status = Label("", 13, Muted);
     private readonly TextBox demo = EditBox(76, ""), words = EditBox(200, ""), replacements = EditBox(220, ""), exclusions = EditBox(180, "");
     private Preferences settings;
+    private TextBlock? updateMessage;
+    private Button? checkUpdate, downloadUpdate;
     private (int Start, string Before, string After)? lastDemoEdit;
+    private Alphabet? displayedLayout;
     private string connected = "Проверяется доступ к вводу macOS.";
     private int section;
     private bool quitting;
@@ -61,15 +73,28 @@ internal sealed class SettingsWindow : Window
         show.Click += (_, _) => OpenWindow();
         trayToggle = new NativeMenuItem();
         trayToggle.Click += (_, _) => Toggle();
+        trayUpdates = new NativeMenuItem("Обновления");
+        trayUpdates.Click += (_, _) => { OpenWindow(); ShowSection(5); };
         var quit = new NativeMenuItem("Выйти из Слога");
         quit.Click += (_, _) => Quit();
         tray = new TrayIcon { Icon = Icon, IsVisible = true, ToolTipText = "Слог", Menu = new NativeMenu() };
         tray.Menu.Items.Add(show);
         tray.Menu.Items.Add(trayToggle);
+        tray.Menu.Items.Add(trayUpdates);
         tray.Menu.Items.Add(new NativeMenuItemSeparator());
         tray.Menu.Items.Add(quit);
         TrayIcon.SetIcons(Application.Current!, new TrayIcons { tray });
         tray.Clicked += (_, _) => OpenWindow();
+
+        update.Changed += RefreshUpdateView;
+        update.FoundAutomatically += version => trayUpdates.Header = $"Обновление · {version}";
+        updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        updateTimer.Tick += async (_, _) =>
+        {
+            updateTimer.Interval = TimeSpan.FromHours(6);
+            if (settings.AutoCheckUpdates) await update.CheckAsync(automatic: true);
+        };
+        Opened += (_, _) => updateTimer.Start();
 
         if (OperatingSystem.IsMacOS())
         {
@@ -80,8 +105,25 @@ internal sealed class SettingsWindow : Window
             Opened += (_, _) => input.Start();
         }
 
+        layoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        layoutTimer.Tick += (_, _) => UpdateLayoutBadge();
+        if (input is not null)
+        {
+            foreach (var (layout, name) in new[] { (Alphabet.English, "en"), (Alphabet.Russian, "ru"), (Alphabet.Other, "other") })
+            {
+                using var stream = AssetLoader.Open(new Uri($"avares://Slog/Assets/layout-{name}.png"));
+                layoutIcons[layout] = new WindowIcon(stream);
+            }
+            Opened += (_, _) => { UpdateLayoutBadge(); layoutTimer.Start(); };
+        }
+
         ConfigureLayout();
-        demo.TextChanged += (_, _) => lastDemoEdit = null;
+        demo.TextChanged += (_, _) =>
+        {
+            string text = demo.Text ?? "";
+            if (lastDemoEdit is { } edit && (edit.Start > text.Length ||
+                !text.AsSpan(edit.Start).StartsWith(edit.After, StringComparison.Ordinal))) lastDemoEdit = null;
+        };
         demo.AddHandler(KeyDownEvent, (_, key) =>
         {
             if (key.Key == Key.Space && key.KeyModifiers == KeyModifiers.None && CorrectDemo()) key.Handled = true;
@@ -90,7 +132,7 @@ internal sealed class SettingsWindow : Window
         UpdateTray();
         ShowSection(0);
         Closing += (_, args) => { if (!quitting) { args.Cancel = true; Hide(); } };
-        Closed += (_, _) => { input?.Dispose(); tray.Dispose(); };
+        Closed += (_, _) => { layoutTimer.Stop(); updateTimer.Stop(); update.Dispose(); input?.Dispose(); tray.Dispose(); };
     }
 
     private void ConfigureLayout()
@@ -134,7 +176,7 @@ internal sealed class SettingsWindow : Window
     {
         section = index;
         nav.Children.Clear();
-        string[] labels = ["Обзор", "Словари", "Автозамены", "Горячие клавиши", "Исключения"];
+        string[] labels = ["Обзор", "Словари", "Автозамены", "Горячие клавиши", "Исключения", "Обновления"];
         for (int i = 0; i < labels.Length; i++)
         {
             int target = i;
@@ -150,7 +192,7 @@ internal sealed class SettingsWindow : Window
         page.Content = null;
         page.Content = index switch
         {
-            0 => Overview(), 1 => Dictionaries(), 2 => Replacements(), 3 => Shortcuts(), _ => Exclusions()
+            0 => Overview(), 1 => Dictionaries(), 2 => Replacements(), 3 => Shortcuts(), 4 => Exclusions(), _ => Updates()
         };
     }
 
@@ -169,7 +211,8 @@ internal sealed class SettingsWindow : Window
     {
         var view = Header("Исправление ввода", "Смена раскладки и исправление опечаток в текстовых полях macOS.");
         view.Children.Add(Card(Group(Label(settings.Enabled ? "Слог активен" : "Слог на паузе", 20, Ink, true),
-            Label(connected, 14, Muted), Row(ActionButton(settings.Enabled ? "Приостановить" : "Возобновить", Toggle, true),
+            Label(connected, 14, Muted), Label($"Отмена замены — {UndoShortcut()}", 13, Muted),
+            Row(ActionButton(settings.Enabled ? "Приостановить" : "Возобновить", Toggle, true),
                 ActionButton("Разрешения macOS", () => input?.RequestPermissions()))), Light));
         var contextual = ToggleBox("Учитывать предыдущее слово", settings.ContextualTypos,
             enabled => settings with { ContextualTypos = enabled });
@@ -222,6 +265,54 @@ internal sealed class SettingsWindow : Window
         view.Children.Add(Card(Group(Label("Приложения", 18, Ink, true), Label("Одно имя приложения на строку, например Terminal или Safari.", 14, Muted), exclusions,
             ActionButton("Сохранить", () => Save(settings with { Exclusions = exclusions.Text ?? "" }, "Исключения сохранены."), true))));
         return view;
+    }
+
+    private StackPanel Updates()
+    {
+        var view = Group(Label("Обновления", 31, Ink, true));
+        updateMessage = Label(update.Message, 14, Muted);
+        checkUpdate = ActionButton("Проверить сейчас", () => _ = update.CheckAsync(automatic: false));
+        downloadUpdate = ActionButton("Скачать обновление", () => _ = update.DownloadAsync(SaveUpdateArchive,
+            "Архив проверен и сохранён в папке «Загрузки»."), true);
+        view.Children.Add(Card(Group(Label($"Установленная версия {GitHubUpdates.CurrentVersion}", 18, Ink, true), updateMessage,
+            ToggleBox("Автоматически проверять наличие новых версий", settings.AutoCheckUpdates,
+                enabled => settings with { AutoCheckUpdates = enabled }),
+            Row(checkUpdate, downloadUpdate, ActionButton("Релизы GitHub", OpenUpdateRelease)))));
+        RefreshUpdateView();
+        return view;
+    }
+
+    private void RefreshUpdateView()
+    {
+        if (section != 5 || updateMessage is null || checkUpdate is null || downloadUpdate is null) return;
+        updateMessage.Text = update.Message;
+        checkUpdate.IsEnabled = !update.Busy;
+        downloadUpdate.IsEnabled = !update.Busy;
+        downloadUpdate.IsVisible = update.Release?.Package is not null;
+    }
+
+    private void OpenUpdateRelease()
+    {
+        string url = update.Release?.Page.AbsoluteUri ?? GitHubUpdates.Repository + "/releases";
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { status.Text = "Не удалось открыть страницу релизов."; }
+    }
+
+    private static void SaveUpdateArchive(string path, Version version)
+    {
+        string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Directory.CreateDirectory(downloads);
+        string target = Path.Combine(downloads, Path.GetFileName(path));
+        if (File.Exists(target))
+        {
+            string newName = $"{Path.GetFileNameWithoutExtension(path)}-{Guid.NewGuid():N}.zip";
+            target = Path.Combine(downloads, newName);
+        }
+        File.Move(path, target);
+        var reveal = new ProcessStartInfo("/usr/bin/open");
+        reveal.ArgumentList.Add("-R");
+        reveal.ArgumentList.Add(target);
+        Process.Start(reveal)?.Dispose();
     }
 
     private StackPanel Shortcuts()
@@ -318,7 +409,15 @@ internal sealed class SettingsWindow : Window
         int previousEnd = start;
         while (previousEnd > 0 && text[previousEnd - 1] == ' ') previousEnd--;
         string token = text[start..end];
-        var result = rules.Correct(token, TextRules.DominantAlphabet(token), settings, text[WordStart(text, previousEnd)..previousEnd]);
+        int previousStart = WordStart(text, previousEnd);
+        string context = text[previousStart..previousEnd];
+        var result = rules.Correct(token, TextRules.DominantAlphabet(token), settings, context);
+        if (result is null && previousEnd < start && rules.CorrectPrecedingLetter(context, token, settings) is { } first)
+        {
+            result = (first + text[previousEnd..end], Alphabet.Other);
+            start = previousStart;
+            token = text[start..end];
+        }
         if (result is not { } correction || correction.Text == token) return false;
         ReplaceDemo(start, end - start, correction.Text + " ");
         lastDemoEdit = (start, token + " ", correction.Text + " ");
@@ -334,8 +433,15 @@ internal sealed class SettingsWindow : Window
         int end = Math.Max(demo.SelectionStart, demo.SelectionEnd);
         if (action == ActionId.Undo)
         {
-            if (start == end && lastDemoEdit is { } edit && end == edit.Start + edit.After.Length)
+            if (start == end && lastDemoEdit is { } edit && end >= edit.Start + edit.After.Length &&
+                text.AsSpan(edit.Start).StartsWith(edit.After, StringComparison.Ordinal))
+            {
                 ReplaceDemo(edit.Start, edit.After.Length, edit.Before);
+                demo.CaretIndex = end - edit.After.Length + edit.Before.Length;
+                demo.SelectionStart = demo.SelectionEnd = demo.CaretIndex;
+                lastDemoEdit = null;
+                status.Text = "Последнее исправление отменено.";
+            }
             return;
         }
         int tokenEnd = end;
@@ -397,7 +503,24 @@ internal sealed class SettingsWindow : Window
     }
 
     private void Toggle() { Save(settings with { Enabled = !settings.Enabled }, "Режим работы обновлён."); if (section == 0) ShowSection(0); }
-    private void UpdateTray() => trayToggle.Header = settings.Enabled ? "Приостановить" : "Возобновить";
+    private void UpdateTray()
+    {
+        trayToggle.Header = settings.Enabled ? "Приостановить" : "Возобновить";
+        string layout = displayedLayout switch { Alphabet.Russian => "RU", Alphabet.English => "EN", _ => "—" };
+        tray.ToolTipText = $"Слог · {layout} · Отмена {UndoShortcut()}";
+    }
+
+    private string UndoShortcut() => settings.Shortcuts[ActionId.Undo].ToString().Replace("Alt", "Option");
+
+    private void UpdateLayoutBadge()
+    {
+        if (input is null) return;
+        Alphabet layout = input.ActiveLayout();
+        if (layout == displayedLayout) return;
+        displayedLayout = layout;
+        tray.Icon = layoutIcons[layout];
+        UpdateTray();
+    }
     private void OpenWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void Quit() { quitting = true; Close(); exit(); }
 

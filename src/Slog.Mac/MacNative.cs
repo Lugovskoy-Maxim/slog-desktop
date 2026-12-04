@@ -17,6 +17,10 @@ internal static class MacNative
     internal const ulong KeyboardModifiers = Shift | Control | Option | Command;
     private const int UserData = 42, KeyCode = 9, Autorepeat = 8;
     private const uint Utf8 = 0x08000100;
+    private const uint CfRangeType = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TextRange { public nint Start, Length; }
 
     internal delegate nint EventCallback(nint proxy, uint type, nint value, nint userData);
 
@@ -54,6 +58,9 @@ internal static class MacNative
     [DllImport(Accessibility)] internal static extern int AXUIElementSetMessagingTimeout(nint element, float seconds);
     [DllImport(Accessibility)] internal static extern int AXUIElementGetPid(nint element, out int pid);
     [DllImport(Accessibility)] private static extern int AXUIElementCopyAttributeValue(nint element, nint attribute, out nint result);
+    [DllImport(Accessibility)] private static extern int AXUIElementCopyParameterizedAttributeValue(nint element, nint attribute, nint parameter, out nint result);
+    [DllImport(Accessibility)] private static extern nint AXValueCreate(uint type, ref TextRange value);
+    [DllImport(Accessibility)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool AXValueGetValue(nint value, uint type, out TextRange range);
     [DllImport(Accessibility)] internal static extern int AXUIElementIsAttributeSettable(nint element, nint attribute, out byte settable);
 
     [DllImport(InputSources)] private static extern nint TISCopyCurrentKeyboardInputSource();
@@ -87,6 +94,32 @@ internal static class MacNative
         if (value == 0) return null;
         try { return StringValue(value, max); }
         finally { CFRelease(value); }
+    }
+
+    internal static bool MatchesBeforeCaret(nint element, nint selectedRange, nint stringForRange, string expected)
+    {
+        nint selection = Copy(element, selectedRange);
+        if (selection == 0) return false;
+        TextRange range;
+        try
+        {
+            if (!AXValueGetValue(selection, CfRangeType, out range) || range.Length != 0 || range.Start < expected.Length)
+                return false;
+        }
+        finally { CFRelease(selection); }
+
+        range.Start -= expected.Length;
+        range.Length = expected.Length;
+        nint parameter = AXValueCreate(CfRangeType, ref range);
+        if (parameter == 0) return false;
+        try
+        {
+            if (AXUIElementCopyParameterizedAttributeValue(element, stringForRange, parameter, out nint result) != 0 || result == 0)
+                return false;
+            try { return StringValue(result, expected.Length) == expected; }
+            finally { CFRelease(result); }
+        }
+        finally { CFRelease(parameter); }
     }
 
     private static string? StringValue(nint value, int max)

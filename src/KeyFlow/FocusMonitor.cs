@@ -1,10 +1,11 @@
 using System;
 using System.ComponentModel;
-using System.Linq;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 
 namespace KeyFlow;
 
@@ -85,7 +86,7 @@ internal sealed class FocusMonitor : IDisposable
                 (Win32.GetWindowStyle(focus.Control) & 0x20) != 0;
     }
 
-    public static (bool Safe, string Text) Selection(WindowFocus focus)
+    public static (bool Safe, string Text) Selection(WindowFocus focus, string? expectedSuffix = null)
     {
         try
         {
@@ -94,10 +95,18 @@ internal sealed class FocusMonitor : IDisposable
                 IsProtected(element, focus) || !Editable(focus)) return (false, "");
             if (!element.TryGetCurrentPattern(TextPattern.Pattern, out var state)) return (false, "");
             var ranges = ((TextPattern)state).GetSelection();
-            if (ranges.Length == 0) return (true, "");
+            if (ranges.Length == 0) return (expectedSuffix is null, "");
             if (ranges.Length != 1) return (false, "");
             var range = ranges[0];
             string text = range.GetText(4001);
+            if (expectedSuffix is not null)
+            {
+                if (text.Length != 0) return (false, "");
+                var preceding = range.Clone();
+                int count = StringInfo.ParseCombiningCharacters(expectedSuffix).Length;
+                preceding.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -count);
+                return (preceding.GetText(expectedSuffix.Length + 1) == expectedSuffix, "");
+            }
             return text.Length <= 4000 ? (true, text) : (false, "");
         }
         catch (Exception error) when (error is ElementNotAvailableException or InvalidOperationException or COMException or Win32Exception)

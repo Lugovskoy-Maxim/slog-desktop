@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -12,7 +13,8 @@ namespace KeyFlow;
 internal sealed class InputService : IDisposable
 {
     private sealed record TypedWord(string Text, string Tail, Alphabet Layout);
-    private sealed record Edit(string Before, string After, string Tail, Alphabet Layout);
+    private sealed record Edit(string Before, string After, string Tail, Alphabet RestoreLayout, Alphabet AppliedLayout);
+    private const int UndoTailLimit = 128;
 
     private readonly Win32.HookProc keyboardHandler;
     private readonly Win32.HookProc mouseHandler;
@@ -28,6 +30,7 @@ internal sealed class InputService : IDisposable
     private nint keyboard, mouse;
     private WindowFocus lastFocus;
     private TypedWord? lastWord;
+    private TypedWord? precedingLetter;
     private Edit? lastEdit;
     private string contextWord = "";
     private bool ignoreToken;
@@ -171,16 +174,24 @@ internal sealed class InputService : IDisposable
             !Win32.WindowsHeld())
             return false;
 
+        // A system layout shortcut does not insert a space into the focused editor.
+        if (key.Key is 0x5B or 0x5C || (key.Key == 0x20 && Win32.WindowsHeld())) return false;
+
         generation++;
         pending = null;
         var focus = Win32.Focus();
-        if (!focus.SameControl(lastFocus) || focus.Layout != lastFocus.Layout)
+        if (!focus.SameControl(lastFocus))
         {
             ClearText();
             lastFocus = focus;
         }
+        else if (focus.Layout != lastFocus.Layout)
+        {
+            if (token.Length != 0) { ClearText(); ignoreToken = true; }
+            lastFocus = focus;
+        }
 
-        if (key.Key is 0x09 or 0x0D or 0x1B or 0x5B or 0x5C ||
+        if (key.Key is 0x09 or 0x0D or 0x1B or 0x2D or 0x2E ||
             (key.Key is >= 0x21 and <= 0x28) || (modifiers & 3) != 0 || Win32.WindowsHeld())
         {
             monitor.Invalidate();
@@ -198,12 +209,13 @@ internal sealed class InputService : IDisposable
         if (key.Key == 0x08)
         {
             lastWord = null;
-            lastEdit = null;
+            lastEdit = lastEdit is { Tail.Length: > 0 } edit ? edit with { Tail = edit.Tail[..^1] } : null;
             if (token.Length > 0) token.Length--;
             else
             {
                 ignoreToken = true;
                 contextWord = "";
+                precedingLetter = null;
             }
             return false;
         }
@@ -220,13 +232,16 @@ internal sealed class InputService : IDisposable
             return false;
         }
         lastWord = null;
-        lastEdit = null;
         if (token.Length >= 64 || char.IsWhiteSpace(character) || char.IsControl(character))
         {
-            token.Clear();
+            ClearText();
             ignoreToken = true;
         }
-        if (!ignoreToken) token.Append(character);
+        if (!ignoreToken)
+        {
+            token.Append(character);
+            AppendUndo(character);
+        }
         return false;
     }
 
@@ -241,21 +256,35 @@ internal sealed class InputService : IDisposable
         if (token.Length == 0)
         {
             lastWord = lastWord is { Tail.Length: < 16 } word ? word with { Tail = word.Tail + " " } : null;
-            lastEdit = lastEdit is { Tail.Length: < 16 } edit ? edit with { Tail = edit.Tail + " " } : null;
+            precedingLetter = precedingLetter is { Tail.Length: < 16 } letter ? letter with { Tail = letter.Tail + " " } : null;
+            AppendUndo(' ');
             return false;
         }
 
         string previous = token.ToString();
         token.Clear();
+        var deferred = precedingLetter;
         lastWord = new(previous, " ", focus.Alphabet);
-        lastEdit = null;
+        precedingLetter = previous.Length == 1 && preferences.AutoLayout ? lastWord : null;
         var correction = rules.Correct(previous, focus.Alphabet, preferences, contextWord);
         contextWord = TextRules.ContextWord(previous);
+        string original = previous;
+        bool pair = false;
+        if (correction is null && deferred is not null && rules.CorrectPrecedingLetter(deferred.Text, previous, preferences) is { } first)
+        {
+            pair = true;
+            original = deferred.Text + deferred.Tail + previous;
+            correction = (first + deferred.Tail + previous, Alphabet.Other);
+        }
         if (correction is not { } result || result.Text == previous)
+        {
+            AppendUndo(' ');
             return false;
-        if (!Win32.Replace(previous.Length, result.Text, space: true)) return false;
-        lastEdit = new(previous, result.Text, " ", focus.Alphabet);
-        lastWord = new(result.Text, " ", result.Layout == Alphabet.Other ? focus.Alphabet : result.Layout);
+        }
+        if (!Win32.Replace(original.Length, result.Text, space: true)) { ClearText(); return false; }
+        lastEdit = new(original, result.Text, " ", result.Layout == Alphabet.Other ? Alphabet.Other : focus.Alphabet, result.Layout);
+        precedingLetter = null;
+        if (!pair) lastWord = new(result.Text, " ", result.Layout == Alphabet.Other ? focus.Alphabet : result.Layout);
         contextWord = TextRules.ContextWord(result.Text);
         ChangeLayout(focus, result.Layout);
         return true;
@@ -281,28 +310,28 @@ internal sealed class InputService : IDisposable
         }
         if (!monitor.Allows(focus, exclusions.Contains)) return;
         if (!focus.SameControl(lastFocus)) ClearText();
+        var editToUndo = action == ActionId.Undo ? lastEdit : null;
+        if (action == ActionId.Undo && editToUndo is null) return;
+        string? suffix = editToUndo is null ? null : editToUndo.After + editToUndo.Tail;
         int before = generation;
-        var selection = await Task.Run(() => FocusMonitor.Selection(focus));
+        var selection = await Task.Run(() => FocusMonitor.Selection(focus, suffix));
         if (disposed || before != generation || !preferences.Enabled || Win32.Modifiers() != 0 ||
             !focus.SameControl(Win32.Focus()) || !monitor.Allows(focus, exclusions.Contains))
             return;
         if (!selection.Safe)
         {
-            Status?.Invoke("Это поле не предоставляет безопасный доступ к выделению.");
+            Status?.Invoke(action == ActionId.Undo ? "Текст у курсора изменился. Отмена пропущена." :
+                "Это поле не предоставляет безопасный доступ к выделению.");
             return;
         }
 
         if (action == ActionId.Undo)
         {
-            if (selection.Text.Length == 0 && lastEdit is { } edit &&
-                Win32.Replace(edit.After.Length + edit.Tail.Length, edit.Before + edit.Tail, false))
+            if (editToUndo is { } edit && suffix is not null && ReferenceEquals(lastEdit, editToUndo) &&
+                Win32.Replace(StringInfo.ParseCombiningCharacters(suffix).Length, edit.Before + edit.Tail, false))
             {
-                lastEdit = null;
-                token.Clear();
-                if (edit.Tail.Length == 0) token.Append(edit.Before);
-                lastWord = new(edit.Before, edit.Tail, edit.Layout);
-                contextWord = edit.Tail.Length > 0 ? TextRules.ContextWord(edit.Before) : "";
-                ChangeLayout(focus, edit.Layout);
+                ClearText();
+                if (focus.Alphabet == edit.AppliedLayout) ChangeLayout(focus, edit.RestoreLayout);
                 Status?.Invoke("Последнее исправление отменено.");
             }
             return;
@@ -327,8 +356,9 @@ internal sealed class InputService : IDisposable
         if (word.Tail.Length == 0 && replacement.Length <= 64 && !replacement.Any(char.IsWhiteSpace))
             token.Append(replacement);
         if (replacement.Any(char.IsWhiteSpace)) ignoreToken = true;
-        lastEdit = new(word.Text, replacement, word.Tail, focus.Alphabet);
         Alphabet targetLayout = action == ActionId.Convert ? TextRules.DominantAlphabet(replacement) : Alphabet.Other;
+        lastEdit = new(word.Text, replacement, word.Tail, targetLayout == Alphabet.Other ? Alphabet.Other : focus.Alphabet, targetLayout);
+        precedingLetter = null;
         lastWord = new(replacement, word.Tail, targetLayout == Alphabet.Other ? focus.Alphabet : targetLayout);
         contextWord = word.Tail.Length > 0 ? TextRules.ContextWord(replacement) : "";
         lastFocus = focus;
@@ -359,9 +389,15 @@ internal sealed class InputService : IDisposable
     {
         token.Clear();
         lastWord = null;
+        precedingLetter = null;
         lastEdit = null;
         contextWord = "";
         ignoreToken = false;
+    }
+
+    private void AppendUndo(char character)
+    {
+        lastEdit = lastEdit is { Tail.Length: < UndoTailLimit } edit ? edit with { Tail = edit.Tail + character } : null;
     }
 
     public void Dispose()

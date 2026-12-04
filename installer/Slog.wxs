@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Слог" Manufacturer="Slog" Version="2.0.0" Language="1049" Codepage="1251"
+  <Package Name="Слог" Manufacturer="Slog" Version="2.2.0" Language="1049" Codepage="1251"
            UpgradeCode="4FA99D57-7CF8-4B44-9C54-6A7037DF3701" Scope="perUser" InstallerVersion="500"
            Compressed="yes">
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="На компьютере уже установлена более новая версия Слога." />
@@ -12,9 +12,12 @@
                       Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
     </Property>
     <Launch Condition="Installed OR (VersionNT64 AND SLOG_WINDOWS_BUILD &gt;= 10240)" Message="Для Слога требуется Windows 10 x64 или новее." />
+    <Property Id="SLOG_RESTART" Secure="yes" />
     <CustomAction Id="CloseInstalledSlog" Directory="InstallFolder" ExeCommand="&quot;[InstallFolder]Slog.exe&quot; --exit" Return="ignore" />
+    <CustomAction Id="RestartSlogAfterUpdate" FileRef="SlogExe" ExeCommand="--background" Return="asyncNoWait" />
     <InstallExecuteSequence>
       <Custom Action="CloseInstalledSlog" Before="InstallValidate" Condition="Installed OR WIX_UPGRADE_DETECTED" />
+      <Custom Action="RestartSlogAfterUpdate" After="InstallFinalize" Condition="SLOG_RESTART = &quot;1&quot; AND NOT (REMOVE ~= &quot;ALL&quot;)" />
     </InstallExecuteSequence>
 
     <StandardDirectory Id="LocalAppDataFolder">
