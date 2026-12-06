@@ -14,13 +14,14 @@ namespace Slog.Mac;
 
 internal sealed class SettingsWindow : Window
 {
-    private static readonly IBrush Canvas = Brush.Parse("#F2F2F7"), Sidebar = Brush.Parse("#FFFFFF"),
+    private static IBrush Canvas = Brush.Parse("#F2F2F7"), Sidebar = Brush.Parse("#FFFFFF"),
         Ink = Brush.Parse("#1C1C1E"), Muted = Brush.Parse("#8E8E93"), BorderTone = Brush.Parse("#E5E5EA"),
         Light = Brush.Parse("#E7F3FF"), Accent = Brush.Parse("#3390EC"), Field = Brush.Parse("#F2F2F7");
     private static readonly (ActionId Id, string Title)[] Actions =
     [
         (ActionId.Convert, "Исправить раскладку"), (ActionId.ChangeCase, "Изменить регистр"),
-        (ActionId.Undo, "Отменить последнюю замену"), (ActionId.Pause, "Приостановить или возобновить")
+        (ActionId.Undo, "Отменить последнюю замену"), (ActionId.Pause, "Приостановить или возобновить"),
+        (ActionId.Keep, "Это не ошибка")
     ];
 
     private readonly TextRules rules;
@@ -37,7 +38,18 @@ internal sealed class SettingsWindow : Window
     private readonly Dictionary<Alphabet, WindowIcon> layoutIcons = [];
     private readonly ContentControl page = new();
     private readonly StackPanel nav = new() { Spacing = 5 };
-    private readonly TextBlock status = Label("", 13, Muted);
+    private readonly TextBlock status = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock rulePreview = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+    private readonly Window caretBadge = new()
+    {
+        Width = 52, Height = 28, CanResize = false, ShowInTaskbar = false, SystemDecorations = SystemDecorations.None,
+        Topmost = true, Background = Brushes.Transparent, Focusable = false
+    };
+    private readonly TextBlock caretLabel = new() { Foreground = Brushes.White, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private Border? menuBorder;
+    private ScrollViewer? pageScroll;
+    private bool compactApplied;
+    private bool? appliedDark;
     private readonly TextBox demo = EditBox(64, ""), words = EditBox(200, ""), replacements = EditBox(220, ""), exclusions = EditBox(180, ""),
         licenseKey = EditBox(52, "");
     private Preferences settings;
@@ -90,7 +102,8 @@ internal sealed class SettingsWindow : Window
         tray.Clicked += (_, _) => OpenWindow();
 
         update.Changed += RefreshUpdateView;
-        update.FoundAutomatically += version => trayUpdates.Header = $"Обновление · {version}";
+        update.FoundAutomatically += version => status.Text =
+            $"Доступна версия {version}. Слог ничего не устанавливает, пока не нажата кнопка.";
         updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         updateTimer.Tick += async (_, _) =>
         {
@@ -104,6 +117,9 @@ internal sealed class SettingsWindow : Window
             input = new MacInput(rules, settings);
             input.Pause += Toggle;
             input.LocalShortcut += DemoShortcut;
+            input.Replaced += SignalReplacement;
+            input.ChoiceRequested += OfferChoice;
+            input.KeepWord += RememberWord;
             input.Connection += message => { connected = message; status.Text = message; if (section == 0) ShowSection(0); };
             Opened += (_, _) => input.Start();
         }
@@ -135,8 +151,21 @@ internal sealed class SettingsWindow : Window
         status.Text = store.Warning ?? access.BlockMessage ?? (access.Title == "Пробный период"
             ? access.Detail : "Настройки сохраняются на этом Mac.");
         UpdateTray();
+        replacements.TextChanged += (_, _) => rulePreview.Text = TextRules.PreviewReplacements(replacements.Text ?? "");
+        rulePreview.Text = TextRules.PreviewReplacements(replacements.Text ?? "");
+        caretBadge.Content = new Border
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 2), Child = caretLabel,
+            Background = Brush.Parse("#29425D")
+        };
+        var compact = new NativeMenuItem("Компактный режим");
+        compact.Click += (_, _) => Save(settings with { CompactMode = !settings.CompactMode },
+            settings.CompactMode ? "Обычное окно." : "Компактный режим: меню и строка состояния.");
+        tray.Menu.Items.Insert(2, compact);
         ShowSection(0);
-        Closing += (_, args) => { if (!quitting) { args.Cancel = true; Hide(); } };
+        ApplyChrome();
+        if (!settings.WizardCompleted) ShowSection(0);
+        Closing += (_, args) => { if (!quitting) { args.Cancel = true; Hide(); caretBadge.Hide(); } };
         Closed += (_, _) => { layoutTimer.Stop(); updateTimer.Stop(); update.Dispose(); input?.Dispose(); tray.Dispose(); };
     }
 
@@ -166,6 +195,7 @@ internal sealed class SettingsWindow : Window
             BorderBrush = BorderTone, BorderThickness = new Thickness(0, 0, 1, 0)
         };
         Grid.SetRowSpan(menu, 2);
+        menuBorder = menu;
         layout.Children.Add(menu);
         var scroll = new ScrollViewer
         {
@@ -173,6 +203,7 @@ internal sealed class SettingsWindow : Window
             Content = new Border { Padding = new Thickness(32, 26, 36, 12), Child = page }
         };
         Grid.SetColumn(scroll, 1);
+        pageScroll = scroll;
         layout.Children.Add(scroll);
         var footer = new Border
         {
@@ -187,6 +218,7 @@ internal sealed class SettingsWindow : Window
 
     private void ShowSection(int index)
     {
+        ApplyTheme();
         section = index;
         nav.Children.Clear();
         string[] labels = ["Обзор", "Словари", "Автозамены", "Горячие клавиши", "Исключения", "Лицензия", "Обновления"];
@@ -238,7 +270,19 @@ internal sealed class SettingsWindow : Window
             ToggleBox("Менять раскладку после пробела", settings.AutoLayout, enabled => settings with { AutoLayout = enabled }),
             ToggleBox("Исправлять опечатки", settings.AutoTypos, enabled => settings with { AutoTypos = enabled }),
             contextual, ToggleBox("Исправлять две заглавные буквы", settings.FixShift, enabled => settings with { FixShift = enabled }),
+            ToggleBox("Исправлять случайный Caps Lock", settings.FixCapsLock, enabled => settings with { FixCapsLock = enabled }),
+            ToggleBox("Убирать двойной пробел", settings.FixDoubleSpace, enabled => settings with { FixDoubleSpace = enabled }),
+            ToggleBox("Исправлять всю фразу в чужой раскладке", settings.PhraseLayout, enabled => settings with { PhraseLayout = enabled }),
+            ToggleBox("Русские кавычки и тире", settings.RussianTypography, enabled => settings with { RussianTypography = enabled }),
+            ToggleBox("При низкой уверенности предлагать два варианта", settings.OfferChoices, enabled => settings with { OfferChoices = enabled }),
+            ToggleBox("Короткий сигнал при замене", settings.SignalReplacements, enabled => settings with { SignalReplacements = enabled }),
+            ToggleBox("Показывать RU/EN у курсора", settings.ShowCaretBadge, enabled => settings with { ShowCaretBadge = enabled }),
             ToggleBox("Подставлять символы и фразы", settings.Expand, enabled => settings with { Expand = enabled }))));
+        if (!settings.WizardCompleted)
+            view.Children.Insert(0, Card(Group(Label("Первый запуск", 18, Ink, true),
+                Label("Добавьте раскладки Russian и English. 14 дней Слог работает без ключа. Для ввода в других программах нужны «Универсальный доступ» и «Мониторинг ввода».", 14, Muted),
+                Row(ActionButton("Разрешения macOS", () => input?.RequestPermissions()),
+                    ActionButton("Начать", () => { if (Save(settings with { WizardCompleted = true }, "Слог готов.")) ShowSection(0); }, true)))));
         view.Children.Add(Card(Group(Label("Попробуйте здесь", 16, Ink, true), Bubble("Введите ghbdtn или black teaa и нажмите пробел."),
             demo, ActionButton("Проверить на примере", () => { demo.Text = "ghbdtn"; demo.CaretIndex = 6; demo.Focus(); CorrectDemo(); }, true))));
         return view;
@@ -265,22 +309,24 @@ internal sealed class SettingsWindow : Window
     private StackPanel Replacements()
     {
         var view = Header("Автозамены", "Слог подставляет знак или фразу после пробела.");
+        var saveRules = ActionButton("Сохранить", () =>
+        {
+            string text = replacements.Text ?? "";
+            if (TextRules.Lines(text).Any(line => !TextRules.TryReadRule(line, out _, out _)))
+                status.Text = "Проверьте формат правил. Используйте ключ, знак = и текст замены.";
+            else Save(settings with { Replacements = text }, "Правила сохранены.");
+        }, true);
         view.Children.Add(Card(Group(Label("Правила замены", 16, Ink, true), Bubble("Одно правило на строку, например (c) = ©."),
-            replacements, ActionButton("Сохранить", () =>
-            {
-                string text = replacements.Text ?? "";
-                if (TextRules.Lines(text).Any(line => !TextRules.TryReadRule(line, out _, out _)))
-                    status.Text = "Проверьте формат правил. Используйте ключ, знак = и текст замены.";
-                else Save(settings with { Replacements = text }, "Правила сохранены.");
-            }, true))));
+            replacements, rulePreview, Row(ActionButton("Импорт файла", () => _ = ImportLists()), saveRules))));
         return view;
     }
 
     private StackPanel Exclusions()
     {
         var view = Header("Исключения", "Слог пропускает ввод в перечисленных приложениях.");
-        view.Children.Add(Card(Group(Label("Приложения", 18, Ink, true), Label("Одно имя приложения на строку, например Terminal или Safari.", 14, Muted), exclusions,
-            ActionButton("Сохранить", () => Save(settings with { Exclusions = exclusions.Text ?? "" }, "Исключения сохранены."), true))));
+        view.Children.Add(Card(Group(Label("Приложения", 18, Ink, true), Label("Одно имя приложения на строку, например Terminal или Safari. Файл может содержать и исключения, и правила «ключ = значение».", 14, Muted), exclusions,
+            Row(ActionButton("Импорт файла", () => _ = ImportLists()),
+                ActionButton("Сохранить", () => Save(settings with { Exclusions = exclusions.Text ?? "" }, "Исключения сохранены."), true)))));
         return view;
     }
 
@@ -288,7 +334,7 @@ internal sealed class SettingsWindow : Window
     {
         var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
         if (string.IsNullOrEmpty(licenseKey.Text)) licenseKey.Text = settings.LicenseKey;
-        var view = Header("Лицензия", "Первые 14 дней Слог исправляет ввод без ключа. Проверка ключа остаётся на этом Mac.");
+        var view = Header("Лицензия", "Первые 14 дней Слог исправляет ввод без ключа. Семейный ключ один на 3 компьютера: следующий компьютер учитывается, когда на нём активируют уже обновлённый ключ.");
         view.Children.Add(Card(Group(Label(access.Title, 18, Ink, true), Label(access.Detail, 14, Muted),
             Label("Лицензионный ключ", 14, Muted), licenseKey,
             ActionButton("Активировать", ActivateLicense, true),
@@ -299,12 +345,13 @@ internal sealed class SettingsWindow : Window
     private void ActivateLicense()
     {
         string key = (licenseKey.Text ?? "").Trim();
-        if (!LicenseKeys.TryRead(key, DateTime.UtcNow, out string detail))
+        if (!LicenseKeys.TryClaim(key, settings.MachineId, DateTime.UtcNow, out string updated, out string detail))
         {
-            status.Text = "Ключ не подошёл. Проверьте строку. Ключи разработки выпускает tools/IssueLicense.cs.";
+            status.Text = detail.Length == 0 ? "Ключ не подошёл. Проверьте строку." : detail;
             return;
         }
-        if (Save(settings with { LicenseKey = key }, detail) && section == 5) ShowSection(5);
+        licenseKey.Text = updated;
+        if (Save(settings with { LicenseKey = updated }, detail) && section == 5) ShowSection(5);
     }
 
     private StackPanel Updates()
@@ -315,6 +362,7 @@ internal sealed class SettingsWindow : Window
         downloadUpdate = ActionButton("Скачать обновление", () => _ = update.DownloadAsync(SaveUpdateArchive,
             "Архив проверен и сохранён в папке «Загрузки»."), true);
         view.Children.Add(Card(Group(Label($"Установленная версия {GitHubUpdates.CurrentVersion}", 18, Ink, true), updateMessage,
+            Label("Проверка ничего не скачивает. Файл сохраняется только по кнопке.", 13, Muted),
             ToggleBox("Автоматически проверять наличие новых версий", settings.AutoCheckUpdates,
                 enabled => settings with { AutoCheckUpdates = enabled }),
             Row(checkUpdate, downloadUpdate, ActionButton("Релизы GitHub", OpenUpdateRelease)))));
@@ -458,6 +506,24 @@ internal sealed class SettingsWindow : Window
             start = previousStart;
             token = text[start..end];
         }
+        if (result is null && previousEnd > previousStart)
+        {
+            int beforeEnd = previousStart;
+            while (beforeEnd > 0 && text[beforeEnd - 1] == ' ') beforeEnd--;
+            int beforeStart = WordStart(text, beforeEnd);
+            string before = text[beforeStart..beforeEnd];
+            if (before.Length > 0 && rules.CorrectInPhrase(before, context, token, TextRules.DominantAlphabet(token), settings) is { } fixedPrior)
+            {
+                result = (fixedPrior + text[previousEnd..end], Alphabet.Other);
+                start = previousStart;
+                token = text[start..end];
+            }
+        }
+        if (result is null && rules.LowConfidenceChoice(token, TextRules.DominantAlphabet(token), settings, context) is { } choice)
+        {
+            OfferChoice(token, choice.First, choice.Second);
+            return false;
+        }
         if (result is not { } correction || correction.Text == token) return false;
         ReplaceDemo(start, end - start, correction.Text + " ");
         lastDemoEdit = (start, token + " ", correction.Text + " ");
@@ -471,6 +537,14 @@ internal sealed class SettingsWindow : Window
         if (!demo.IsFocused || demo.Text is not { } text) return;
         int start = Math.Min(demo.SelectionStart, demo.SelectionEnd);
         int end = Math.Max(demo.SelectionStart, demo.SelectionEnd);
+        if (action == ActionId.Keep)
+        {
+            int caret = demo.CaretIndex;
+            while (caret > 0 && text[caret - 1] == ' ') caret--;
+            int wordStart = WordStart(text, caret);
+            if (caret > wordStart) RememberWord(text[wordStart..caret]);
+            return;
+        }
         if (action == ActionId.Undo)
         {
             if (start == end && lastDemoEdit is { } edit && end >= edit.Start + edit.After.Length &&
@@ -546,6 +620,7 @@ internal sealed class SettingsWindow : Window
             else rules.Configure(settings);
             status.Text = message;
             UpdateTray();
+            ApplyChrome();
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -565,12 +640,144 @@ internal sealed class SettingsWindow : Window
     private void UpdateLayoutBadge()
     {
         if (input is null) return;
+        if (ApplyTheme()) ShowSection(section);
         Alphabet layout = input.ActiveLayout();
+        MoveCaretBadge(layout);
         if (layout == displayedLayout) return;
         displayedLayout = layout;
         tray.Icon = layoutIcons[layout];
         UpdateTray();
     }
+
+    private bool ApplyTheme()
+    {
+        bool dark = settings.FollowSystemTheme && Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+        if (appliedDark == dark) return false;
+        appliedDark = dark;
+        Canvas = Brush.Parse(dark ? "#1C1C1E" : "#F2F2F7");
+        Sidebar = Brush.Parse(dark ? "#2C2C2E" : "#FFFFFF");
+        Ink = Brush.Parse(dark ? "#F2F2F7" : "#1C1C1E");
+        BorderTone = Brush.Parse(dark ? "#3A3A3C" : "#E5E5EA");
+        Field = Brush.Parse(dark ? "#3A3A3C" : "#F2F2F7");
+        Light = Brush.Parse(dark ? "#1A3A52" : "#E7F3FF");
+        Background = Canvas;
+        Foreground = Ink;
+        status.Foreground = Muted;
+        rulePreview.Foreground = Muted;
+        return true;
+    }
+
+    private void ApplyChrome()
+    {
+        if (menuBorder is null || pageScroll is null) return;
+        if (settings.CompactMode)
+        {
+            menuBorder.IsVisible = false;
+            pageScroll.IsVisible = false;
+            Width = 480;
+            Height = 96;
+            CanResize = false;
+        }
+        else if (compactApplied)
+        {
+            menuBorder.IsVisible = true;
+            pageScroll.IsVisible = true;
+            Width = 1040;
+            Height = 900;
+            CanResize = true;
+        }
+        compactApplied = settings.CompactMode;
+    }
+
+    private void MoveCaretBadge(Alphabet layout)
+    {
+        if (!settings.ShowCaretBadge || input?.TryCaret(out int x, out int y) != true || layout is Alphabet.Other)
+        {
+            caretBadge.Hide();
+            return;
+        }
+        caretLabel.Text = layout == Alphabet.Russian ? "RU" : "EN";
+        var screen = Screens?.Primary;
+        int top = y;
+        if (screen is not null && y > screen.Bounds.Height / 2)
+            top = (int)(screen.Bounds.Height - y);
+        caretBadge.Position = new PixelPoint(x + 12, Math.Max(0, top - 30));
+        if (!caretBadge.IsVisible) caretBadge.Show();
+    }
+
+    private void SignalReplacement()
+    {
+        if (!settings.SignalReplacements || !OperatingSystem.IsMacOS()) return;
+        try { NSBeep(); } catch (DllNotFoundException) { }
+        caretLabel.Foreground = Accent;
+    }
+
+    private void OfferChoice(string original, string first, string second)
+    {
+        var dialog = new Window
+        {
+            Title = "Два варианта", Width = 420, Height = 160, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        dialog.Content = new Border
+        {
+            Padding = new Thickness(20),
+            Child = Group(Label($"«{original}» можно заменить так:", 15, Ink),
+                Row(ActionButton(first, () => { if (input?.ApplyChoice(first) == true) dialog.Close(); }, true),
+                    ActionButton(second, () => { if (input?.ApplyChoice(second) == true) dialog.Close(); })))
+        };
+        dialog.Show();
+    }
+
+    private void RememberWord(string word)
+    {
+        string token = word.Trim().TrimEnd('.', ',', '!', '?', ';', ':');
+        if (token.Length is 0 or > 60 || TextRules.GetAlphabet(token) == Alphabet.Other)
+        {
+            status.Text = "Это слово нельзя добавить в исключения.";
+            return;
+        }
+        var values = (settings.Words ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (values.Any(item => item.Equals(token, StringComparison.OrdinalIgnoreCase)))
+        {
+            status.Text = $"«{token}» уже в списке «Мои слова».";
+            return;
+        }
+        values.Add(token);
+        string text = string.Join('\n', values);
+        if (Save(settings with { Words = text }, $"«{token}» больше не считается ошибкой.")) words.Text = text;
+    }
+
+    private async Task ImportLists()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Импорт исключений и автозамен",
+            FileTypeFilter = [new FilePickerFileType("Текстовый файл") { Patterns = ["*.txt"] }]
+        });
+        if (files.Count == 0) return;
+        try
+        {
+            await using var stream = await files[0].OpenReadAsync();
+            if (stream.CanSeek && stream.Length > 1_000_000) { status.Text = "Файл больше 1 МБ."; return; }
+            using var reader = new StreamReader(stream);
+            var merged = SettingsImport.Merge(settings with
+            {
+                Exclusions = exclusions.Text ?? "",
+                Replacements = replacements.Text ?? ""
+            }, await reader.ReadToEndAsync());
+            exclusions.Text = merged.Exclusions;
+            replacements.Text = merged.Replacements;
+            status.Text = "Строки добавлены в редактор. Нажмите «Сохранить».";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            status.Text = "Файл не удалось прочитать.";
+        }
+    }
+
+    [DllImport("/System/Library/Frameworks/AppKit.framework/AppKit")]
+    private static extern void NSBeep();
     private void OpenWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void Quit() { quitting = true; Close(); exit(); }
 

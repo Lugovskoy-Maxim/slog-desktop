@@ -10,6 +10,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -26,7 +27,8 @@ public partial class MainWindow : Window
         [ActionId.Convert] = "Сменить раскладку выделения или последнего слова",
         [ActionId.ChangeCase] = "Изменить регистр выделения или последнего слова",
         [ActionId.Undo] = "Отменить последнюю замену",
-        [ActionId.Pause] = "Приостановить или возобновить Слог"
+        [ActionId.Pause] = "Приостановить или возобновить Слог",
+        [ActionId.Keep] = "Это не ошибка: запомнить последнее слово"
     };
 
     private readonly TextRules rules;
@@ -34,12 +36,15 @@ public partial class MainWindow : Window
     private readonly InputService input;
     private readonly Forms.NotifyIcon tray;
     private readonly Forms.ToolStripMenuItem pauseItem;
+    private readonly Forms.ToolStripMenuItem compactItem;
+    private readonly CaretIndicator caretBadge = new();
     private readonly Icon trayIcon;
     private readonly DispatcherTimer layoutTimer;
     private readonly DispatcherTimer updateTimer;
     private readonly UpdateSession update = new(UpdatePlatform.WindowsX64);
     private Icon? badge;
     private string layoutLabel = "";
+    private bool? appliedDark;
     private Preferences settings;
     private DemoEdit? demoEdit;
     private bool exiting;
@@ -54,6 +59,9 @@ public partial class MainWindow : Window
         input = new InputService(rules, settings, testInput);
         input.Status += SetStatus;
         input.ToggleRequested += ToggleEnabled;
+        input.Replaced += SignalReplacement;
+        input.ChoiceRequested += OfferChoice;
+        input.KeepWord += RememberWord;
         input.LocalShortcut = ApplyDemoShortcut;
         Demo.PreviewKeyDown += DemoKeyDown;
         Demo.TextChanged += (_, _) =>
@@ -66,9 +74,13 @@ public partial class MainWindow : Window
         trayIcon = (Icon)embedded.Clone();
         pauseItem = new Forms.ToolStripMenuItem();
         pauseItem.Click += (_, _) => ToggleEnabled();
+        compactItem = new Forms.ToolStripMenuItem("Компактный режим");
+        compactItem.Click += (_, _) => Save(settings with { CompactMode = !settings.CompactMode },
+            settings.CompactMode ? "Обычное окно." : "Компактный режим: трей и строка состояния.");
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Открыть Слог", null, (_, _) => ShowFromTray());
         menu.Items.Add(pauseItem);
+        menu.Items.Add(compactItem);
         menu.Items.Add("Обновления", null, (_, _) => ShowUpdates());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => ExitApplication());
@@ -80,8 +92,8 @@ public partial class MainWindow : Window
         if (!testInput) layoutTimer.Start();
 
         update.Changed += RefreshUpdate;
-        update.FoundAutomatically += version => tray.ShowBalloonTip(5000, "Обновление Слога",
-            $"Доступна версия {version}.", Forms.ToolTipIcon.Info);
+        update.FoundAutomatically += version => SetStatus(
+            $"Доступна версия {version}. Слог ничего не устанавливает, пока не нажата кнопка.");
         updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         updateTimer.Tick += async (_, _) =>
         {
@@ -94,12 +106,16 @@ public partial class MainWindow : Window
 
         MyWords.Text = settings.Words;
         ReplacementEditor.Text = settings.Replacements;
+        ReplacementEditor.TextChanged += (_, _) => RulePreview.Text = TextRules.PreviewReplacements(ReplacementEditor.Text);
+        RulePreview.Text = TextRules.PreviewReplacements(ReplacementEditor.Text);
         ExcludedApps.Text = settings.Exclusions;
         string? hotkeys = input.Configure(settings);
         RefreshOptions();
+        ApplyChrome();
         UpdateLayoutBadge();
         SetStatus(StartupStatus(hotkeys));
         ShowLicense();
+        if (!settings.WizardCompleted) ShowWizard();
     }
 
     private void Navigate(object sender, RoutedEventArgs e)
@@ -111,6 +127,7 @@ public partial class MainWindow : Window
 
     private void SelectPage(string? page)
     {
+        Wizard.Visibility = Visibility.Collapsed;
         foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, License, Updates })
             panel.Visibility = panel.Name == page ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -192,6 +209,24 @@ public partial class MainWindow : Window
             start = previousStart;
             original = Demo.Text[start..end];
         }
+        if (correction is null && previousEnd > previousStart)
+        {
+            int beforeEnd = previousStart;
+            while (beforeEnd > 0 && Demo.Text[beforeEnd - 1] == ' ') beforeEnd--;
+            int beforeStart = DemoWordStart(beforeEnd);
+            string before = Demo.Text[beforeStart..beforeEnd];
+            if (before.Length > 0 && rules.CorrectInPhrase(before, context, word, alphabet, settings) is { } fixedPrior)
+            {
+                correction = (fixedPrior + Demo.Text[previousEnd..end], Alphabet.Other);
+                start = previousStart;
+                original = Demo.Text[start..end];
+            }
+        }
+        if (correction is null && rules.LowConfidenceChoice(word, alphabet, settings, context) is { } choice)
+        {
+            OfferChoice(word, choice.First, choice.Second);
+            return false;
+        }
         if (correction is not { } result || result.Text == original) return false;
         ReplaceDemoText(start, end - start, result.Text + " ");
         demoEdit = new(start, original + " ", result.Text + " ", focus.Alphabet, result.Layout);
@@ -208,6 +243,14 @@ public partial class MainWindow : Window
         if (action == ActionId.Undo)
         {
             UndoDemo();
+            return;
+        }
+        if (action == ActionId.Keep)
+        {
+            int caret = Demo.CaretIndex;
+            while (caret > 0 && Demo.Text[caret - 1] == ' ') caret--;
+            int keepStart = DemoWordStart(caret);
+            if (caret > keepStart) RememberWord(Demo.Text[keepStart..caret]);
             return;
         }
 
@@ -280,6 +323,13 @@ public partial class MainWindow : Window
             ContextualTypos = ContextTypos.IsChecked == true,
             AutoCheckUpdates = AutoCheckUpdates.IsChecked == true,
             FixShift = FixShift.IsChecked == true,
+            FixCapsLock = FixCapsLock.IsChecked == true,
+            FixDoubleSpace = FixDoubleSpace.IsChecked == true,
+            PhraseLayout = PhraseLayout.IsChecked == true,
+            RussianTypography = RussianTypography.IsChecked == true,
+            OfferChoices = OfferChoices.IsChecked == true,
+            SignalReplacements = SignalReplacements.IsChecked == true,
+            ShowCaretBadge = ShowCaretBadge.IsChecked == true,
             Expand = Expand.IsChecked == true
         }, "Настройки сохранены.");
 
@@ -406,6 +456,7 @@ public partial class MainWindow : Window
             settings = updated;
             string? hotkeys = input.Configure(updated);
             RefreshOptions();
+            ApplyChrome();
             SetStatus(input.HookWarning ?? LicenseGate.Evaluate(settings, DateTime.UtcNow).BlockMessage ?? hotkeys ?? message);
             return true;
         }
@@ -431,7 +482,15 @@ public partial class MainWindow : Window
         AutoCheckUpdates.IsChecked = settings.AutoCheckUpdates;
         ContextTypos.IsEnabled = settings.AutoTypos;
         FixShift.IsChecked = settings.FixShift;
+        FixCapsLock.IsChecked = settings.FixCapsLock;
+        FixDoubleSpace.IsChecked = settings.FixDoubleSpace;
+        PhraseLayout.IsChecked = settings.PhraseLayout;
+        RussianTypography.IsChecked = settings.RussianTypography;
+        OfferChoices.IsChecked = settings.OfferChoices;
+        SignalReplacements.IsChecked = settings.SignalReplacements;
+        ShowCaretBadge.IsChecked = settings.ShowCaretBadge;
         Expand.IsChecked = settings.Expand;
+        compactItem.Checked = settings.CompactMode;
         var locale = CultureInfo.GetCultureInfo("ru-RU");
         RuCount.Text = rules.RussianCount.ToString("N0", locale);
         EnCount.Text = rules.EnglishCount.ToString("N0", locale);
@@ -458,7 +517,9 @@ public partial class MainWindow : Window
 
     private void UpdateLayoutBadge()
     {
+        ApplyTheme();
         string language = LayoutBadge.Label(Win32.ForegroundLayout());
+        MoveCaretBadge(language);
         if (language == layoutLabel) return;
         layoutLabel = language;
         if (tray.Visible)
@@ -488,12 +549,13 @@ public partial class MainWindow : Window
     private void ActivateLicense(object sender, RoutedEventArgs e)
     {
         string key = LicenseKeyBox.Text.Trim();
-        if (!LicenseKeys.TryRead(key, DateTime.UtcNow, out string detail))
+        if (!LicenseKeys.TryClaim(key, settings.MachineId, DateTime.UtcNow, out string updated, out string detail))
         {
-            SetStatus("Ключ не подошёл. Проверьте строку. Ключи разработки выпускает tools/IssueLicense.cs.");
+            SetStatus(detail.Length == 0 ? "Ключ не подошёл. Проверьте строку." : detail);
             return;
         }
-        if (Save(settings with { LicenseKey = key }, detail)) ShowLicense();
+        LicenseKeyBox.Text = updated;
+        if (Save(settings with { LicenseKey = updated }, detail)) ShowLicense();
     }
 
     private void ShowLicense()
@@ -505,6 +567,175 @@ public partial class MainWindow : Window
     }
 
     private void SetStatus(string message) => StatusText.Text = message;
+
+    private void ShowWizard()
+    {
+        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, License, Updates })
+            panel.Visibility = Visibility.Collapsed;
+        Wizard.Visibility = Visibility.Visible;
+    }
+
+    private void FinishWizard(object sender, RoutedEventArgs e)
+    {
+        if (!Save(settings with { WizardCompleted = true }, "Слог готов. Пробный период уже идёт.")) return;
+        SelectPage(nameof(Overview));
+    }
+
+    private void ApplyChrome()
+    {
+        ApplyTheme();
+        if (settings.CompactMode)
+        {
+            Navigation.Visibility = Visibility.Collapsed;
+            Pages.Visibility = Visibility.Collapsed;
+            MinWidth = 360;
+            MinHeight = 72;
+            Width = 480;
+            Height = 88;
+            ResizeMode = ResizeMode.NoResize;
+        }
+        else if (Navigation.Visibility != Visibility.Visible)
+        {
+            Navigation.Visibility = Visibility.Visible;
+            Pages.Visibility = Visibility.Visible;
+            MinWidth = 840;
+            MinHeight = 700;
+            Width = 1040;
+            Height = 900;
+            ResizeMode = ResizeMode.CanResize;
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        if (!settings.FollowSystemTheme)
+        {
+            if (appliedDark == false) return;
+            appliedDark = false;
+            Paint(false);
+            return;
+        }
+        bool dark = SystemIsDark();
+        if (appliedDark == dark) return;
+        appliedDark = dark;
+        Paint(dark);
+    }
+
+    private void Paint(bool dark)
+    {
+        SetBrush("Canvas", dark ? "#1C1C1E" : "#F2F2F7");
+        SetBrush("CardBrush", dark ? "#2C2C2E" : "#FFFFFF");
+        SetBrush("Field", dark ? "#3A3A3C" : "#F2F2F7");
+        SetBrush("Ink", dark ? "#F2F2F7" : "#1C1C1E");
+        SetBrush("Stroke", dark ? "#3A3A3C" : "#E5E5EA");
+        SetBrush("NavOn", dark ? "#1A3A52" : "#E7F3FF");
+        SetBrush("Muted", "#8E8E93");
+    }
+
+    private void SetBrush(string key, string hex)
+    {
+        if (Resources[key] is SolidColorBrush brush && !brush.IsFrozen)
+            brush.Color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+        else
+            Resources[key] = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+    }
+
+    private static bool SystemIsDark()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
+        }
+        catch (Exception error) when (error is System.Security.SecurityException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private void MoveCaretBadge(string language)
+    {
+        if (!settings.ShowCaretBadge || language is not ("RU" or "EN") || !Win32.TryGetCaret(out var caret))
+        {
+            caretBadge.HideBadge();
+            return;
+        }
+        caretBadge.Move(language, caret.X, caret.Y, appliedDark == true);
+    }
+
+    private void SignalReplacement()
+    {
+        if (!settings.SignalReplacements) return;
+        caretBadge.Flash();
+        try { System.Media.SystemSounds.Asterisk.Play(); }
+        catch (InvalidOperationException) { }
+    }
+
+    private void OfferChoice(string original, string first, string second)
+    {
+        var dialog = new Window
+        {
+            Title = "Два варианта", Owner = this, Width = 420, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen, Topmost = true, ShowInTaskbar = false
+        };
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        panel.Children.Add(new TextBlock { Text = $"«{original}» можно заменить так:", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var left = new Button { Content = first, Margin = new Thickness(0, 0, 8, 0) };
+        var right = new Button { Content = second };
+        left.Click += (_, _) => { if (input.ApplyChoice(first)) dialog.Close(); };
+        right.Click += (_, _) => { if (input.ApplyChoice(second)) dialog.Close(); };
+        row.Children.Add(left);
+        row.Children.Add(right);
+        panel.Children.Add(row);
+        dialog.Content = panel;
+        dialog.Show();
+    }
+
+    private void RememberWord(string word)
+    {
+        string token = word.Trim().TrimEnd('.', ',', '!', '?', ';', ':');
+        if (token.Length is 0 or > 60 || TextRules.GetAlphabet(token) == Alphabet.Other)
+        {
+            SetStatus("Это слово нельзя добавить в исключения.");
+            return;
+        }
+        var words = settings.Words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (words.Any(item => item.Equals(token, StringComparison.OrdinalIgnoreCase)))
+        {
+            SetStatus($"«{token}» уже в списке «Мои слова».");
+            return;
+        }
+        words.Add(token);
+        string text = string.Join(Environment.NewLine, words);
+        if (Save(settings with { Words = text }, $"«{token}» больше не считается ошибкой.")) MyWords.Text = text;
+    }
+
+    private void ImportLists(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "Импорт исключений и автозамен", Filter = "Текстовые файлы (*.txt)|*.txt" };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            if (new FileInfo(dialog.FileName).Length > 1_000_000)
+            {
+                SetStatus("Файл больше 1 МБ.");
+                return;
+            }
+            var merged = SettingsImport.Merge(settings with
+            {
+                Exclusions = ExcludedApps.Text,
+                Replacements = ReplacementEditor.Text
+            }, File.ReadAllText(dialog.FileName));
+            ExcludedApps.Text = merged.Exclusions;
+            ReplacementEditor.Text = merged.Replacements;
+            SetStatus("Строки добавлены в редактор. Нажмите «Сохранить», чтобы применить их.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SetStatus("Файл не удалось прочитать.");
+        }
+    }
 
     internal void ShowFromTray()
     {
@@ -545,6 +776,7 @@ public partial class MainWindow : Window
         tray.Dispose();
         badge?.Dispose();
         trayIcon.Dispose();
+        caretBadge.Close();
         base.OnClosed(e);
     }
 

@@ -105,6 +105,82 @@ internal static class InputChecks
         Check("Windows chooses the first English layout", LayoutSwitch.ChooseLanguage(layouts, 0x09) == 0);
         Check("Windows reports when the requested layout is not installed", LayoutSwitch.ChooseLanguage(new nint[] { 0x0409 }, 0x19) == -1);
         Check("Windows ignores an unknown language id", LayoutSwitch.ChooseLanguage(layouts, 0x07) == -1);
+
+        Check("selected text converts as a whole", TextRules.Convert("ghbdtn rfr ltkf", Alphabet.English) == "привет как дела");
+        Check("russian quotes and a dash", TextRules.ApplyTypography("\"поиск\"") == "«поиск»" &&
+            TextRules.ApplyTypography("уже -- готово") == "уже — готово" &&
+            TextRules.ApplyTypography("а - б") == "а — б" &&
+            TextRules.ApplyTypography("как-нибудь") == "как-нибудь");
+        Check("a second space is swallowed", TextRules.SwallowExtraSpace(true, true) &&
+            !TextRules.SwallowExtraSpace(true, false) && !TextRules.SwallowExtraSpace(false, true));
+        Check("a phrase hotkey keeps the trailing space",
+            LayoutRun.TryPlanHotkey("ghbdtn rfr ", "", out string removing, out string insertion) &&
+            removing == "ghbdtn rfr " && insertion == "привет как ");
+        Check("a phrase hotkey keeps the unfinished word in the suffix",
+            LayoutRun.TryPlanHotkey("ghbdtn rfr ", "lt", out string withToken, out string withInsertion) &&
+            withToken == "ghbdtn rfr lt" && withInsertion == "привет как де");
+
+        var rules = new TextRules();
+        var typing = new Preferences();
+        rules.Configure(typing);
+        Check("a wrong-layout phrase converts together",
+            rules.ConvertPhrase("ghbdtn rfr ltkf", Alphabet.English, typing) == "привет как дела");
+        Check("a real English phrase stays", rules.ConvertPhrase("hello world", Alphabet.English, typing) is null);
+        Check("one word is not a phrase", rules.ConvertPhrase("ghbdtn", Alphabet.English, typing) is null);
+        Check("accidental caps lock", rules.Correct("пРИВЕТ", Alphabet.Russian, typing)?.Text == "Привет" &&
+            rules.Correct("hELLO", Alphabet.English, typing)?.Text == "Hello");
+        Check("a shouted common word is lowered", rules.Correct("ПРИВЕТ", Alphabet.Russian, typing)?.Text == "привет");
+        Check("names are not corrected", rules.IsName("максим") && rules.NameCount > 40 &&
+            rules.Correct("Максим", Alphabet.Russian, typing) is null);
+        Check("a name typed in the other layout is converted",
+            rules.Correct("fyyf", Alphabet.English, typing)?.Text == "анна");
+        Check("context prefers нужен in тут нежен поиск",
+            rules.CorrectInPhrase("тут", "нежен", "поиск", Alphabet.Russian, typing) == "нужен");
+        Check("тут нежен waits for the next word",
+            rules.Correct("нежен", Alphabet.Russian, typing, "тут") is null);
+        Check("a nominative pronoun keeps нежен",
+            rules.CorrectInPhrase("он", "нежен", "поиск", Alphabet.Russian, typing) is null);
+        Check("мне нежен is нужен from the previous word",
+            rules.Correct("нежен", Alphabet.Russian, typing, "мне")?.Text == "нужен");
+        var quoted = new TextRules();
+        Check("quotes alternate", quoted.TypographyToken("\"") == "«" && quoted.TypographyToken("\"") == "»");
+
+        var imported = SettingsImport.Merge(new Preferences { Exclusions = "old.exe", Replacements = "(c) = ©" },
+            "# exclusions\nnotepad.exe\n# replacements\naddr = улица\n");
+        Check("a file imports exclusions and replacements",
+            imported.Exclusions.Contains("notepad.exe", StringComparison.Ordinal) &&
+            imported.Exclusions.Contains("old.exe", StringComparison.Ordinal) &&
+            imported.Replacements.Contains("addr = улица", StringComparison.Ordinal) &&
+            imported.Replacements.Contains("(c) = ©", StringComparison.Ordinal));
+
+        string family = LicenseKeys.Issue("family");
+        const string machineA = "aaaaaaaaaaaaaaaa";
+        const string machineB = "bbbbbbbbbbbbbbbb";
+        const string machineC = "cccccccccccccccc";
+        const string machineD = "dddddddddddddddd";
+        Check("the first family computer is counted",
+            LicenseKeys.TryClaim(family, machineA, now, out string one, out string firstDetail) &&
+            firstDetail.Contains("1 из 3", StringComparison.Ordinal) && one != family);
+        Check("the second computer is appended to the same key",
+            LicenseKeys.TryClaim(one, machineB, now, out string two, out string secondDetail) &&
+            secondDetail.Contains("2 из 3", StringComparison.Ordinal));
+        Check("the same computer does not take another seat",
+            LicenseKeys.TryClaim(two, machineB, now, out string same, out _) && same == two);
+        Check("the third computer fills the family key",
+            LicenseKeys.TryClaim(two, machineC, now, out string three, out string thirdDetail) &&
+            thirdDetail.Contains("3 из 3", StringComparison.Ordinal));
+        Check("a fourth computer is refused", !LicenseKeys.TryClaim(three, machineD, now, out _, out _));
+        var familySettings = new Preferences { LicenseKey = two, MachineId = machineB, TrialStartedUtc = now.AddDays(-40) };
+        Check("a listed family computer may type after the trial", LicenseGate.Evaluate(familySettings, now).AllowsInput);
+        var outsider = familySettings with { MachineId = machineD, LicenseKey = three };
+        Check("a computer outside the family key is blocked", !LicenseGate.Evaluate(outsider, now).AllowsInput);
+        Check("a personal key still works beside family keys", LicenseKeys.TryRead(perpetual, now, out _));
+        string brokenFamily = family[..^1] + (family[^1] == 'a' ? "b" : "a");
+        Check("a changed family key is refused", !LicenseKeys.TryClaim(brokenFamily, machineA, now, out _, out _));
+        Check("a password field is sensitive", FieldSensitivity.IsSensitive(true, null) &&
+            FieldSensitivity.IsSensitive(false, "AXSecureTextField") &&
+            FieldSensitivity.IsSensitive(false, null, "CardNumber") &&
+            !FieldSensitivity.IsSensitive(false, null, "Search"));
         return failed;
     }
 }

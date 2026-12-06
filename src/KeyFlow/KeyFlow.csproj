@@ -9,11 +9,11 @@
     <AssemblyName>Slog</AssemblyName>
     <RootNamespace>KeyFlow</RootNamespace>
     <Product>Слог</Product>
-    <Version>2.2.1</Version>
+    <Version>2.3.0</Version>
     <ApplicationIcon>Data/KeyFlow.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Data/*.gz;Data/ru-typos.tsv;Data/KeyFlow.ico" />
+    <EmbeddedResource Include="Data/*.gz;Data/ru-typos.tsv;Data/names.txt;Data/KeyFlow.ico" />
     <Resource Include="Data/KeyFlow.ico" />
   </ItemGroup>
 </Project>

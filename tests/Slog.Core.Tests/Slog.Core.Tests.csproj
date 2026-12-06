@@ -13,5 +13,10 @@
     <Compile Include="../../src/KeyFlow/LicenseGate.cs" />
     <Compile Include="../../src/KeyFlow/LicenseSecret.cs" />
     <Compile Include="../../src/KeyFlow/Preferences.cs" />
+    <Compile Include="../../src/KeyFlow/TextRules.cs" />
+    <Compile Include="../../src/KeyFlow/TextRules.More.cs" />
+    <Compile Include="../../src/KeyFlow/WordLexicon.cs" />
+    <Compile Include="../../src/KeyFlow/ContextModel.cs" />
+    <EmbeddedResource Include="../../src/KeyFlow/Data/*.gz;../../src/KeyFlow/Data/ru-typos.tsv;../../src/KeyFlow/Data/names.txt" LogicalName="KeyFlow.Data.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

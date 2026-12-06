@@ -114,6 +114,13 @@ internal static class Win32
     internal static extern bool PostMessageW(nint window, uint message, nint wparam, nint lparam);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetForegroundWindow(nint window);
+
+    [DllImport("user32.dll")]
+    internal static extern nint SetFocus(nint window);
+
+    [DllImport("user32.dll")]
     private static extern uint MapVirtualKeyW(uint code, uint mapType);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -141,6 +148,32 @@ internal static class Win32
         if (thread == 0 || !GetGUIThreadInfo(thread, ref info) || info.Focus == 0 ||
             (info.Flags & 0x1E) != 0) return default;
         return new(foreground, info.Focus, process, GetKeyboardLayout(thread));
+    }
+
+    internal readonly record struct CaretPoint(int X, int Y, int Height);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint window, ref NativePoint point);
+
+    internal static bool TryGetCaret(out CaretPoint caret)
+    {
+        caret = default;
+        nint foreground = GetForegroundWindow();
+        if (foreground == 0) return false;
+        uint thread = GetWindowThreadProcessId(foreground, out _);
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        if (thread == 0 || !GetGUIThreadInfo(thread, ref info)) return false;
+        int height = info.Bottom - info.Top;
+        if (height is <= 0 or > 400) return false;
+        nint window = info.Caret != 0 ? info.Caret : info.Focus;
+        if (window == 0) return false;
+        var point = new NativePoint { X = info.Left, Y = info.Top };
+        if (!ClientToScreen(window, ref point)) return false;
+        caret = new CaretPoint(point.X, point.Y, height);
+        return true;
     }
 
     internal static nint ForegroundLayout()

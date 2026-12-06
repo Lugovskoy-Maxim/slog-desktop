@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="Слог" Manufacturer="Slog" Version="2.2.1" Language="1049" Codepage="1251"
+  <Package Name="Слог" Manufacturer="Slog" Version="2.3.0" Language="1049" Codepage="1251"
            UpgradeCode="4FA99D57-7CF8-4B44-9C54-6A7037DF3701" Scope="perUser" InstallerVersion="500"
            Compressed="yes">
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="На компьютере уже установлена более новая версия Слога." />

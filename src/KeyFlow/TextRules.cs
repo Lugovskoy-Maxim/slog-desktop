@@ -7,7 +7,7 @@ namespace KeyFlow;
 
 internal enum Alphabet { Other, English, Russian }
 
-internal sealed class TextRules
+internal sealed partial class TextRules
 {
     private const string English = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./";
     private const string Russian = "ёйцукенгшщзхъфывапролджэячсмитьбю.";
@@ -72,6 +72,8 @@ internal sealed class TextRules
     {
         if (preferences.Expand && expansions.TryGetValue(token, out string? expansion))
             return (expansion, Alphabet.Other);
+        if (preferences.RussianTypography && TypographyToken(token) is { } pretty)
+            return (pretty, Alphabet.Other);
 
         if (token.Length < 2 || token.Any(char.IsDigit) || source == Alphabet.Other) return null;
         string context = preferences.ContextualTypos && GetAlphabet(previousWord) == source ? ContextWord(previousWord) : "";
@@ -83,7 +85,7 @@ internal sealed class TextRules
         while (word.Length >= 2)
         {
             string normalized = Normalize(word);
-            if (personal.Contains(normalized)) return null;
+            if (personal.Contains(normalized) || names.Contains(normalized)) return null;
             bool sameAlphabet = GetAlphabet(word) == source;
             bool verified = sameAlphabet && IsVerified(originalWords, normalized, source);
             int frequency = sameAlphabet ? originalWords.Frequency(normalized) : 0;
@@ -92,7 +94,17 @@ internal sealed class TextRules
                 (verified || frequency >= 30))
                 return (word[0] + word[1..].ToLowerInvariant() + suffix, Alphabet.Other);
 
-            if (verified) return null;
+            if (sameAlphabet && preferences.FixCapsLock &&
+                FixCapsLock(word, normalized, originalWords, source) is { } capped)
+                return (capped + suffix, Alphabet.Other);
+
+            if (verified)
+            {
+                if (preferences.AutoTypos &&
+                    RealWordReplacement(word, normalized, source, originalWords, context, following: "") is { } meant)
+                    return (meant + suffix, Alphabet.Other);
+                return null;
+            }
 
             bool canFixTypo = preferences.AutoTypos && sameAlphabet && word.Length is >= 3 and <= 48 &&
                 (word.All(char.IsLower) || (char.IsUpper(word[0]) && word.Skip(1).All(char.IsLower)));
@@ -106,7 +118,8 @@ internal sealed class TextRules
                     !KnownBeforePunctuation(word, originalWords, source))
                 {
                     string normalizedCandidate = Normalize(candidate);
-                    if (personal.Contains(normalizedCandidate) || ShouldSwitch(normalizedCandidate, target, targetWords, frequency))
+                    if (personal.Contains(normalizedCandidate) || names.Contains(normalizedCandidate) ||
+                        ShouldSwitch(normalizedCandidate, target, targetWords, frequency))
                         return (candidate + suffix, target);
                 }
             }
