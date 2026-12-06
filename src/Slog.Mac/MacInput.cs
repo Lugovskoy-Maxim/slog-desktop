@@ -1,5 +1,4 @@
 using System.Text;
-using System.Globalization;
 using Avalonia.Threading;
 using KeyFlow;
 
@@ -227,7 +226,7 @@ internal sealed class MacInput : IDisposable
             result = (first + deferred.Tail + token, Alphabet.Other);
         }
         if (result is not { } correction || correction.Text == original) { AppendUndo(' '); return false; }
-        if (!SameFocus() || !ApplyText(original.Length, correction.Text + " ")) { ClearText(); return false; }
+        if (!SameFocus() || !ApplyText(original, correction.Text + " ")) { ClearText(); return false; }
         lastEdit = new Edit(original, correction.Text, " ", alphabet, correction.Layout);
         precedingLetter = null;
         if (!pair) completed = new CompletedWord(correction.Text, " ");
@@ -245,7 +244,7 @@ internal sealed class MacInput : IDisposable
             if (lastEdit is not { } edit || !SameFocus()) return;
             string suffix = edit.After + edit.Tail;
             if (!MacNative.MatchesBeforeCaret(focus, selectedRange, stringForRange, suffix) || !SameFocus() ||
-                !ApplyText(StringInfo.ParseCombiningCharacters(suffix).Length, edit.Before + edit.Tail)) return;
+                !ApplyText(suffix, edit.Before + edit.Tail)) return;
             ClearText();
             if (alphabet == edit.AppliedLayout) SwitchAndRefresh(edit.RestoreLayout);
             return;
@@ -262,8 +261,8 @@ internal sealed class MacInput : IDisposable
         if (original.Length == 0) return;
         Alphabet originalLanguage = TextRules.DominantAlphabet(original);
         string replacement = action == ActionId.ChangeCase ? TextRules.ToggleCase(original) : TextRules.Convert(original, originalLanguage);
-        int remove = selected.Length > 0 ? 0 : original.Length + tail.Length;
-        if (replacement == original || !SameFocus() || !ApplyText(remove, replacement + tail)) return;
+        string removing = selected.Length > 0 ? "" : original + tail;
+        if (replacement == original || !SameFocus() || !ApplyText(removing, replacement + tail)) return;
         word.Clear();
         previous = tail.Length > 0 ? TextRules.ContextWord(replacement) : "";
         completed = tail.Length > 0 ? new CompletedWord(replacement, tail) : null;
@@ -319,8 +318,12 @@ internal sealed class MacInput : IDisposable
         finally { MacNative.CFRelease(current); }
     }
 
-    private bool ApplyText(int remove, string insertion) =>
-        MacNative.ReplaceText(focus, selectedRange, selectionProperty, remove, insertion, callbackProxy);
+    private bool ApplyText(string removing, string insertion)
+    {
+        var removal = MacTextInjection.Measure(removing);
+        return MacNative.ReplaceText(focus, selectedRange, selectionProperty,
+            removal.Utf16Units, removal.Keystrokes, insertion, callbackProxy);
+    }
 
     private void SwitchAndRefresh(Alphabet target)
     {

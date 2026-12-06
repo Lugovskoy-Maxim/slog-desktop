@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace KeyFlow;
@@ -51,10 +52,17 @@ internal static class MacInputSourceSelection
 
 internal static class MacTextInjection
 {
+    internal readonly record struct Removal(int Utf16Units, int Keystrokes);
+
     internal readonly record struct Step(ushort Key, string? Unicode)
     {
         public bool RepeatsUnicodeOnKeyUp => Unicode is not null;
     }
+
+    public static Removal Measure(string? text) =>
+        string.IsNullOrEmpty(text)
+            ? new Removal(0, 0)
+            : new Removal(text.Length, StringInfo.ParseCombiningCharacters(text).Length);
 
     public static List<Step> Steps(int remove, string? insertion)
     {

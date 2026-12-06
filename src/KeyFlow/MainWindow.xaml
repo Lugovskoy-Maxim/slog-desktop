@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Слог" Icon="Data/KeyFlow.ico" Width="1040" Height="900" MinWidth="840" MinHeight="700"
         Background="#F2F2F7" WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI Variable Text, Segoe UI" Foreground="#1C1C1E"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Noto Sans, DejaVu Sans, Global User Interface" Foreground="#1C1C1E"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
         <SolidColorBrush x:Key="Accent" Color="#3390EC" />
@@ -15,7 +15,7 @@
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
         <Style x:Key="Title" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI" />
+            <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI, Noto Sans, DejaVu Sans, Global User Interface" />
             <Setter Property="FontSize" Value="28" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource Ink}" />
@@ -25,6 +25,7 @@
             <Setter Property="FontSize" Value="14" />
             <Setter Property="Foreground" Value="{StaticResource Muted}" />
             <Setter Property="LineHeight" Value="20" />
+            <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
         <Style x:Key="Section" TargetType="TextBlock">
             <Setter Property="FontSize" Value="16" />
@@ -47,6 +48,7 @@
             <Setter Property="Margin" Value="0,1" />
             <Setter Property="Padding" Value="12,9" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
@@ -80,6 +82,7 @@
             <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">

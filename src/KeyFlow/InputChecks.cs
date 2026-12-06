@@ -57,6 +57,13 @@ internal static class InputChecks
         var newline = MacTextInjection.Steps(0, "a\nb");
         Check("a newline is the Return key", newline.Count == 3 && newline[1].Key == 36 && newline[1].Unicode is null);
         Check("negative deletes produce no events", MacTextInjection.Steps(-1, "a").Count == 0);
+        var emoji = MacTextInjection.Measure("😀 ");
+        Check("emoji undo uses a UTF-16 range and grapheme backspaces", emoji.Utf16Units == 3 && emoji.Keystrokes == 2);
+        Check("emoji key fallback deletes one cluster and the space", MacTextInjection.Steps(emoji.Keystrokes, "x").Count(step => step.Key == 51) == 2);
+        var mark = MacTextInjection.Measure("e\u0301");
+        Check("a combining mark is one backspace and two UTF-16 units", mark.Utf16Units == 2 && mark.Keystrokes == 1);
+        var plain = MacTextInjection.Measure("привет ");
+        Check("plain text uses one count for the range and the backspaces", plain.Utf16Units == 7 && plain.Keystrokes == 7);
 
         var keys = ReplacementKeys.Plan(2, "©", true, static key => (ushort)(key + 1));
         Check("Windows sends a key-up for every backspace", keys.Count(key => key.Key == 0x08) == 4);

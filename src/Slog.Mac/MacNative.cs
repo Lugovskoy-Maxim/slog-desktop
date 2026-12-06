@@ -164,13 +164,13 @@ internal static class MacNative
         catch (ArgumentException) { return ""; }
     }
 
-    internal static bool ReplaceText(nint element, nint rangeAttribute, nint textAttribute, int remove, string insertion, nint tapProxy)
+    internal static bool ReplaceText(nint element, nint rangeAttribute, nint textAttribute, int utf16Remove, int keyRemove, string insertion, nint tapProxy)
     {
         bool staged = false;
-        if (element != 0 && TryAccessibilityReplace(element, rangeAttribute, textAttribute, remove, insertion, out staged))
+        if (element != 0 && TryAccessibilityReplace(element, rangeAttribute, textAttribute, utf16Remove, insertion, out staged))
             return true;
-        // A staged selection is replaced by typing. Backspacing it would delete extra characters.
-        return Replace(staged ? 0 : remove, insertion, tapProxy);
+        // Accessibility ranges are UTF-16. Backspace deletes a grapheme, so the key fallback uses keyRemove.
+        return Replace(staged ? 0 : keyRemove, insertion, tapProxy);
     }
 
     internal static bool Replace(int remove, string insertion, nint tapProxy = 0)
@@ -182,7 +182,7 @@ internal static class MacNative
         return true;
     }
 
-    private static bool TryAccessibilityReplace(nint element, nint rangeAttribute, nint textAttribute, int remove, string insertion, out bool staged)
+    private static bool TryAccessibilityReplace(nint element, nint rangeAttribute, nint textAttribute, int utf16Remove, string insertion, out bool staged)
     {
         staged = false;
         nint selection = Copy(element, rangeAttribute);
@@ -194,10 +194,10 @@ internal static class MacNative
         }
         finally { CFRelease(selection); }
 
-        if (remove > 0)
+        if (utf16Remove > 0)
         {
-            if (range.Length != 0 || range.Start < remove) return false;
-            var span = new TextRange { Start = range.Start - remove, Length = remove };
+            if (range.Length != 0 || range.Start < utf16Remove) return false;
+            var span = new TextRange { Start = range.Start - utf16Remove, Length = utf16Remove };
             if (!SetRange(element, rangeAttribute, span)) return false;
             staged = true;
         }
