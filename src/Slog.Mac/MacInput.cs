@@ -24,10 +24,12 @@ internal sealed class MacInput : IDisposable
     private int focusProcess;
     private Alphabet alphabet;
     private readonly LayoutRun phrase = new();
+    private CompletedWord? committed;
     private string previous = "";
     private string olderContext = "";
     private bool endedWithSpace;
-    private string? pendingChoice;
+    private string? offeredWord;
+    private nint offeredElement;
     private bool ignoreWord;
     private Edit? lastEdit;
     private CompletedWord? completed;
@@ -214,6 +216,7 @@ internal sealed class MacInput : IDisposable
             {
                 lastEdit = lastEdit is { Tail.Length: > 0 } edit ? edit with { Tail = edit.Tail[..^1] } : null;
                 completed = null;
+                if (word.Length == 0) committed = null;
                 if (word.Length > 0) word.Length--;
                 else { previous = ""; precedingLetter = null; ignoreWord = true; }
                 return input;
@@ -223,6 +226,7 @@ internal sealed class MacInput : IDisposable
             char character = MacNative.ReadCharacter(input);
             completed = null;
             endedWithSpace = false;
+            if (offeredWord is not null) ReleaseOffer();
             if (word.Length == 64 || character == '\0' || char.IsControl(character) || char.IsWhiteSpace(character))
             {
                 ClearText();
@@ -254,7 +258,9 @@ internal sealed class MacInput : IDisposable
         {
             if (TextRules.SwallowExtraSpace(settings.FixDoubleSpace, endedWithSpace)) return true;
             endedWithSpace = true;
+            phrase.AddSpace();
             completed = completed is { Tail.Length: < 16 } finished ? finished with { Tail = finished.Tail + " " } : null;
+            committed = completed;
             precedingLetter = precedingLetter is { Tail.Length: < 16 } letter ? letter with { Tail = letter.Tail + " " } : null;
             AppendUndo(' ');
             return false;
@@ -263,7 +269,7 @@ internal sealed class MacInput : IDisposable
         word.Clear();
         string savedContext = previous;
         var deferred = precedingLetter;
-        var prior = completed;
+        var prior = committed;
         completed = new CompletedWord(token, " ");
         precedingLetter = token.Length == 1 && settings.AutoLayout ? completed : null;
         if (phrase.Count > 0 && rules.ConvertPhrase(phrase.With(token), alphabet, settings) is { } phraseText &&
@@ -276,6 +282,7 @@ internal sealed class MacInput : IDisposable
             precedingLetter = null;
             phrase.Clear();
             completed = new CompletedWord(phraseText, " ");
+            committed = completed;
             olderContext = savedContext;
             previous = TextRules.ContextWord(phraseText);
             endedWithSpace = true;
@@ -303,7 +310,8 @@ internal sealed class MacInput : IDisposable
         }
         if (result is null && rules.LowConfidenceChoice(token, alphabet, settings, previous) is { } choice)
         {
-            pendingChoice = token;
+            RememberOffer(token);
+            committed = completed;
             ChoiceRequested?.Invoke(token, choice.First, choice.Second);
             olderContext = savedContext;
             previous = TextRules.ContextWord(token);
@@ -319,6 +327,7 @@ internal sealed class MacInput : IDisposable
             olderContext = savedContext;
             previous = TextRules.ContextWord(token);
             endedWithSpace = true;
+            committed = completed;
             AppendUndo(' ');
             return false;
         }
@@ -327,6 +336,7 @@ internal sealed class MacInput : IDisposable
         precedingLetter = null;
         phrase.Clear();
         if (!pair) completed = new CompletedWord(correction.Text, " ");
+        committed = completed;
         olderContext = savedContext;
         previous = TextRules.ContextWord(correction.Text);
         endedWithSpace = true;
@@ -337,14 +347,36 @@ internal sealed class MacInput : IDisposable
 
     public bool ApplyChoice(string chosen)
     {
-        if (pendingChoice is not { } typed || chosen.Length is 0 or > 64 || !SameFocus()) return false;
-        pendingChoice = null;
-        if (!ApplyText(typed + " ", chosen + " ")) return false;
-        lastEdit = new Edit(typed, chosen, " ", alphabet, Alphabet.Other);
+        if (offeredWord is not { } typed || offeredElement == 0 || chosen.Length is 0 or > 64) return false;
+        nint element = offeredElement;
+        string word = typed;
+        offeredElement = 0;
+        offeredWord = null;
+        var removal = MacTextInjection.Measure(word + " ");
+        bool replaced = MacNative.ReplaceText(element, selectedRange, selectionProperty,
+            removal.Utf16Units, removal.Keystrokes, chosen + " ", callbackProxy);
+        MacNative.CFRelease(element);
+        if (!replaced) return false;
+        lastEdit = new Edit(word, chosen, " ", alphabet, Alphabet.Other);
         completed = new CompletedWord(chosen, " ");
+        committed = completed;
         previous = TextRules.ContextWord(chosen);
         NotifyReplaced();
         return true;
+    }
+
+    private void RememberOffer(string token)
+    {
+        ReleaseOffer();
+        offeredWord = token;
+        if (focus != 0) offeredElement = MacNative.CFRetain(focus);
+    }
+
+    private void ReleaseOffer()
+    {
+        offeredWord = null;
+        if (offeredElement != 0) MacNative.CFRelease(offeredElement);
+        offeredElement = 0;
     }
 
     private void ApplyShortcut(ActionId action)
@@ -385,16 +417,17 @@ internal sealed class MacInput : IDisposable
         }
         var selected = MacNative.ReadAttribute(focus, selectionProperty, 4_000);
         if (selected is null) return;
-        if (action == ActionId.Convert && selected.Length == 0 && phrase.Count >= 2)
+        if (action == ActionId.Convert && selected.Length == 0 &&
+            LayoutRun.TryPlanHotkey(phrase.Text, word.ToString(), out string phraseRemoving, out string phraseInsertion))
         {
-            string source = phrase.Joined;
-            string phraseReplacement = TextRules.Convert(source, TextRules.DominantAlphabet(source));
-            if (phraseReplacement != source && SameFocus() && ApplyText(source, phraseReplacement))
+            if (MacNative.MatchesBeforeCaret(focus, selectedRange, stringForRange, phraseRemoving) &&
+                SameFocus() && ApplyText(phraseRemoving, phraseInsertion))
             {
                 phrase.Clear();
                 word.Clear();
-                Alphabet phraseTarget = TextRules.DominantAlphabet(phraseReplacement);
-                lastEdit = new Edit(source, phraseReplacement, "", alphabet, phraseTarget);
+                Alphabet phraseTarget = TextRules.DominantAlphabet(phraseInsertion.TrimEnd(' '));
+                lastEdit = new Edit(phraseRemoving, phraseInsertion, "", alphabet, phraseTarget);
+                committed = null;
                 if (phraseTarget != Alphabet.Other) SwitchAndRefresh(phraseTarget);
                 NotifyReplaced();
             }
@@ -525,8 +558,8 @@ internal sealed class MacInput : IDisposable
         previous = "";
         olderContext = "";
         phrase.Clear();
+        committed = null;
         endedWithSpace = false;
-        pendingChoice = null;
         ignoreWord = false;
         lastEdit = null;
         completed = null;
@@ -579,6 +612,7 @@ internal sealed class MacInput : IDisposable
     public void Dispose()
     {
         reconnect.Stop();
+        ReleaseOffer();
         Disconnect();
         foreach (nint value in new[] { system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty, selectedRange, stringForRange, descriptionProperty, titleProperty, placeholderProperty, positionProperty })
             MacNative.CFRelease(value);

@@ -43,6 +43,7 @@ internal static class MacNative
     [DllImport(Graphics)] [return: MarshalAs(UnmanagedType.I1)] internal static extern bool CGPreflightPostEventAccess();
 
     [DllImport(Foundation)] internal static extern void CFRelease(nint value);
+    [DllImport(Foundation)] internal static extern nint CFRetain(nint value);
     [DllImport(Foundation)] internal static extern nint CFRunLoopGetMain();
     [DllImport(Foundation)] internal static extern void CFRunLoopAddSource(nint loop, nint source, nint mode);
     [DllImport(Foundation)] internal static extern void CFRunLoopRemoveSource(nint loop, nint source, nint mode);

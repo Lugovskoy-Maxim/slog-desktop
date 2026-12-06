@@ -113,6 +113,12 @@ internal static class InputChecks
             TextRules.ApplyTypography("как-нибудь") == "как-нибудь");
         Check("a second space is swallowed", TextRules.SwallowExtraSpace(true, true) &&
             !TextRules.SwallowExtraSpace(true, false) && !TextRules.SwallowExtraSpace(false, true));
+        Check("a phrase hotkey keeps the trailing space",
+            LayoutRun.TryPlanHotkey("ghbdtn rfr ", "", out string removing, out string insertion) &&
+            removing == "ghbdtn rfr " && insertion == "привет как ");
+        Check("a phrase hotkey keeps the unfinished word in the suffix",
+            LayoutRun.TryPlanHotkey("ghbdtn rfr ", "lt", out string withToken, out string withInsertion) &&
+            withToken == "ghbdtn rfr lt" && withInsertion == "привет как де");
 
         var rules = new TextRules();
         var typing = new Preferences();

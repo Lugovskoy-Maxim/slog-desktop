@@ -114,6 +114,13 @@ internal static class Win32
     internal static extern bool PostMessageW(nint window, uint message, nint wparam, nint lparam);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetForegroundWindow(nint window);
+
+    [DllImport("user32.dll")]
+    internal static extern nint SetFocus(nint window);
+
+    [DllImport("user32.dll")]
     private static extern uint MapVirtualKeyW(uint code, uint mapType);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]

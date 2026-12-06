@@ -683,8 +683,8 @@ public partial class MainWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         var left = new Button { Content = first, Margin = new Thickness(0, 0, 8, 0) };
         var right = new Button { Content = second };
-        left.Click += (_, _) => { input.ApplyChoice(first); dialog.Close(); };
-        right.Click += (_, _) => { input.ApplyChoice(second); dialog.Close(); };
+        left.Click += (_, _) => { if (input.ApplyChoice(first)) dialog.Close(); };
+        right.Click += (_, _) => { if (input.ApplyChoice(second)) dialog.Close(); };
         row.Children.Add(left);
         row.Children.Add(right);
         panel.Children.Add(row);

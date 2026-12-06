@@ -10,18 +10,51 @@ namespace KeyFlow;
 internal sealed class LayoutRun
 {
     private readonly List<string> words = new();
+    private readonly StringBuilder text = new();
     public int Count => words.Count;
-    public void Clear() => words.Clear();
+    public string Text => text.ToString();
+    public string Joined => string.Join(' ', words);
+
+    public void Clear()
+    {
+        words.Clear();
+        text.Clear();
+    }
 
     public void Add(string word)
     {
         if (word.Length == 0) return;
-        if (words.Count == 12) words.RemoveAt(0);
+        if (words.Count == 12)
+        {
+            int end = text.ToString().IndexOf(' ');
+            if (end >= 0) text.Remove(0, end + 1);
+            words.RemoveAt(0);
+        }
+        if (text.Length > 0 && text[^1] != ' ') text.Append(' ');
+        text.Append(word);
+        text.Append(' ');
         words.Add(word);
     }
 
-    public string Joined => string.Join(' ', words);
-    public string With(string current) => words.Count == 0 ? current : Joined + " " + current;
+    public void AddSpace()
+    {
+        if (text.Length > 0) text.Append(' ');
+    }
+
+    public string With(string current) => text.Length == 0 ? current : text[^1] == ' ' ? Text + current : Text + " " + current;
+
+    public static bool TryPlanHotkey(string tracked, string token, out string removing, out string insertion)
+    {
+        removing = tracked + token;
+        insertion = "";
+        string core = removing.TrimEnd(' ');
+        if (core.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 2) return false;
+        Alphabet alphabet = TextRules.DominantAlphabet(core);
+        string converted = TextRules.Convert(core, alphabet);
+        if (converted == core) return false;
+        insertion = converted + removing[core.Length..];
+        return true;
+    }
 }
 
 internal sealed partial class TextRules

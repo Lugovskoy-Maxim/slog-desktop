@@ -642,11 +642,11 @@ internal sealed class SettingsWindow : Window
         if (input is null) return;
         if (ApplyTheme()) ShowSection(section);
         Alphabet layout = input.ActiveLayout();
+        MoveCaretBadge(layout);
         if (layout == displayedLayout) return;
         displayedLayout = layout;
         tray.Icon = layoutIcons[layout];
         UpdateTray();
-        MoveCaretBadge(layout);
     }
 
     private bool ApplyTheme()
@@ -723,8 +723,8 @@ internal sealed class SettingsWindow : Window
         {
             Padding = new Thickness(20),
             Child = Group(Label($"«{original}» можно заменить так:", 15, Ink),
-                Row(ActionButton(first, () => { input?.ApplyChoice(first); dialog.Close(); }, true),
-                    ActionButton(second, () => { input?.ApplyChoice(second); dialog.Close(); })))
+                Row(ActionButton(first, () => { if (input?.ApplyChoice(first) == true) dialog.Close(); }, true),
+                    ActionButton(second, () => { if (input?.ApplyChoice(second) == true) dialog.Close(); })))
         };
         dialog.Show();
     }

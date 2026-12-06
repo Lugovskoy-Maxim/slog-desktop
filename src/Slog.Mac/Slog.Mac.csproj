@@ -5,7 +5,7 @@
     <AssemblyName>Slog</AssemblyName>
     <RootNamespace>Slog.Mac</RootNamespace>
     <Product>Слог</Product>
-    <Version>2.2.1</Version>
+    <Version>2.3.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
