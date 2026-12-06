@@ -1,5 +1,4 @@
 using System.Text;
-using System.Globalization;
 using Avalonia.Threading;
 using KeyFlow;
 
@@ -17,9 +16,10 @@ internal sealed class MacInput : IDisposable
     private readonly HashSet<string> excluded = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<ushort> intercepted = [];
     private readonly nint system, focusProperty, roleProperty, subroleProperty, valueProperty, selectionProperty, selectedRange, stringForRange;
-    private readonly nint commonModes, sourceLanguages, sourceType, keyboardLayout;
+    private readonly nint commonModes;
+    private readonly MacNative.SourceQuery sources;
     private Preferences settings;
-    private nint tap, source, focus;
+    private nint tap, source, focus, callbackProxy;
     private int focusProcess;
     private Alphabet alphabet;
     private string previous = "";
@@ -29,6 +29,9 @@ internal sealed class MacInput : IDisposable
     private CompletedWord? precedingLetter;
     private ActionId? pending;
     private string lastStatus = "";
+    private bool inputAllowed = true;
+    private bool started;
+    private bool hookFaultReported;
 
     public event Action? Pause;
     public event Action<ActionId>? LocalShortcut;
@@ -50,9 +53,13 @@ internal sealed class MacInput : IDisposable
         selectedRange = MacNative.Constant("AXSelectedTextRange");
         stringForRange = MacNative.Constant("AXStringForRange");
         commonModes = MacNative.CommonModes();
-        sourceLanguages = MacNative.InputSourceConstant("kTISPropertyInputSourceLanguages");
-        sourceType = MacNative.InputSourceConstant("kTISPropertyInputSourceType");
-        keyboardLayout = MacNative.InputSourceConstant("kTISTypeKeyboardLayout");
+        sources = new MacNative.SourceQuery(
+            MacNative.InputSourceConstant("kTISPropertyInputSourceLanguages"),
+            MacNative.InputSourceConstant("kTISPropertyInputSourceType"),
+            MacNative.InputSourceConstant("kTISTypeKeyboardLayout"),
+            MacNative.InputSourceConstant("kTISTypeKeyboardInputMode"),
+            MacNative.InputSourceConstant("kTISPropertyInputSourceIsSelectCapable"),
+            MacNative.InputSourceConstant("kTISPropertyInputSourceIsEnabled"));
         reconnect = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         reconnect.Tick += (_, _) => Connect();
         Configure(settings);
@@ -60,8 +67,8 @@ internal sealed class MacInput : IDisposable
 
     public void Start()
     {
-        Connect();
-        reconnect.Start();
+        started = true;
+        ApplyLicense();
     }
 
     public void RequestPermissions()
@@ -70,7 +77,7 @@ internal sealed class MacInput : IDisposable
         if (!MacNative.AXIsProcessTrusted())
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { UseShellExecute = true });
-        Connect();
+        if (inputAllowed) Connect();
     }
 
     public void Configure(Preferences updated)
@@ -81,12 +88,28 @@ internal sealed class MacInput : IDisposable
         excluded.Clear();
         foreach (var name in TextRules.Lines(updated.Exclusions))
             excluded.Add(name.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name);
+        if (started) ApplyLicense();
+        else inputAllowed = LicenseGate.Evaluate(settings, DateTime.UtcNow).AllowsInput;
     }
 
-    public void SwitchLayout(Alphabet target) =>
-        MacNative.SwitchLayout(target, sourceLanguages, sourceType, keyboardLayout);
+    private void ApplyLicense()
+    {
+        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
+        inputAllowed = access.AllowsInput;
+        if (!inputAllowed)
+        {
+            Disconnect();
+            reconnect.Stop();
+            Status(access.BlockMessage ?? "Введите лицензионный ключ в разделе «Лицензия».");
+            return;
+        }
+        Connect();
+        if (!reconnect.IsEnabled) reconnect.Start();
+    }
 
-    public Alphabet ActiveLayout() => MacNative.Layout(sourceLanguages);
+    public void SwitchLayout(Alphabet target) => SwitchAndRefresh(target);
+
+    public Alphabet ActiveLayout() => MacNative.Layout(sources.Languages);
 
     private void Connect()
     {
@@ -124,6 +147,7 @@ internal sealed class MacInput : IDisposable
 
     private nint Handle(nint proxy, uint type, nint input, nint data)
     {
+        callbackProxy = proxy;
         try
         {
             if (type is uint.MaxValue or uint.MaxValue - 1)
@@ -132,7 +156,7 @@ internal sealed class MacInput : IDisposable
                 if (tap != 0) MacNative.CGEventTapEnable(tap, true);
                 return input;
             }
-            if (input == 0 || Capturing || MacNative.IsOwnEvent(input)) return input;
+            if (input == 0 || !inputAllowed || Capturing || MacNative.IsOwnEvent(input)) return input;
             if (type is MacNative.LeftDown or MacNative.RightDown or MacNative.OtherDown)
             {
                 ClearText();
@@ -191,7 +215,16 @@ internal sealed class MacInput : IDisposable
                 AppendUndo(character);
             }
         }
-        catch { ClearText(); }
+        catch (Exception)
+        {
+            try { ClearText(); } catch (Exception) { }
+            if (!hookFaultReported)
+            {
+                hookFaultReported = true;
+                Connection?.Invoke("Исправление пропущено из-за ошибки ввода. Слог продолжает работу.");
+            }
+        }
+        finally { callbackProxy = 0; }
         return input;
     }
 
@@ -221,7 +254,7 @@ internal sealed class MacInput : IDisposable
             result = (first + deferred.Tail + token, Alphabet.Other);
         }
         if (result is not { } correction || correction.Text == original) { AppendUndo(' '); return false; }
-        if (!SameFocus() || !MacNative.Replace(original.Length, correction.Text + " ")) { ClearText(); return false; }
+        if (!SameFocus() || !ApplyText(original, correction.Text + " ")) { ClearText(); return false; }
         lastEdit = new Edit(original, correction.Text, " ", alphabet, correction.Layout);
         precedingLetter = null;
         if (!pair) completed = new CompletedWord(correction.Text, " ");
@@ -239,7 +272,7 @@ internal sealed class MacInput : IDisposable
             if (lastEdit is not { } edit || !SameFocus()) return;
             string suffix = edit.After + edit.Tail;
             if (!MacNative.MatchesBeforeCaret(focus, selectedRange, stringForRange, suffix) || !SameFocus() ||
-                !MacNative.Replace(StringInfo.ParseCombiningCharacters(suffix).Length, edit.Before + edit.Tail)) return;
+                !ApplyText(suffix, edit.Before + edit.Tail)) return;
             ClearText();
             if (alphabet == edit.AppliedLayout) SwitchAndRefresh(edit.RestoreLayout);
             return;
@@ -256,8 +289,8 @@ internal sealed class MacInput : IDisposable
         if (original.Length == 0) return;
         Alphabet originalLanguage = TextRules.DominantAlphabet(original);
         string replacement = action == ActionId.ChangeCase ? TextRules.ToggleCase(original) : TextRules.Convert(original, originalLanguage);
-        int remove = selected.Length > 0 ? 0 : original.Length + tail.Length;
-        if (replacement == original || !SameFocus() || !MacNative.Replace(remove, replacement + tail)) return;
+        string removing = selected.Length > 0 ? "" : original + tail;
+        if (replacement == original || !SameFocus() || !ApplyText(removing, replacement + tail)) return;
         word.Clear();
         previous = tail.Length > 0 ? TextRules.ContextWord(replacement) : "";
         completed = tail.Length > 0 ? new CompletedWord(replacement, tail) : null;
@@ -275,7 +308,7 @@ internal sealed class MacInput : IDisposable
         try
         {
             if (MacNative.AXUIElementGetPid(current, out pid) != 0) return false;
-            var layout = MacNative.Layout(sourceLanguages);
+            var layout = MacNative.Layout(sources.Languages);
             if (focus != 0 && focusProcess == pid && MacNative.CFEqual(current, focus))
             {
                 // Check the subrole even if an application reuses its accessibility element.
@@ -313,10 +346,42 @@ internal sealed class MacInput : IDisposable
         finally { MacNative.CFRelease(current); }
     }
 
+    private bool ApplyText(string removing, string insertion)
+    {
+        var removal = MacTextInjection.Measure(removing);
+        return MacNative.ReplaceText(focus, selectedRange, selectionProperty,
+            removal.Utf16Units, removal.Keystrokes, insertion, callbackProxy);
+    }
+
     private void SwitchAndRefresh(Alphabet target)
     {
-        SwitchLayout(target);
-        alphabet = MacNative.Layout(sourceLanguages);
+        if (target == Alphabet.Other)
+        {
+            alphabet = MacNative.Layout(sources.Languages);
+            return;
+        }
+
+        if (!MacNative.SwitchLayout(target, sources))
+        {
+            Dispatcher.UIThread.Post(RetrySwitch, DispatcherPriority.Send);
+            return;
+        }
+
+        // TISSelectInputSource can succeed before the menu-bar source updates inside the event tap.
+        alphabet = target;
+        Dispatcher.UIThread.Post(() =>
+        {
+            var active = MacNative.Layout(sources.Languages);
+            if (active != Alphabet.Other) alphabet = active;
+        }, DispatcherPriority.Background);
+        return;
+
+        void RetrySwitch()
+        {
+            MacNative.SwitchLayout(target, sources);
+            var active = MacNative.Layout(sources.Languages);
+            alphabet = active == Alphabet.Other ? target : active;
+        }
     }
 
     private void ClearText()

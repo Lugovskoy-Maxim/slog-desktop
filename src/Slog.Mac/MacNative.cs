@@ -15,9 +15,11 @@ internal static class MacNative
     internal const uint KeyDown = 10, KeyUp = 11, ModifierChange = 12, LeftDown = 1, RightDown = 3, OtherDown = 25;
     internal const ulong Shift = 0x20000, Control = 0x40000, Option = 0x80000, Command = 0x100000;
     internal const ulong KeyboardModifiers = Shift | Control | Option | Command;
-    private const int UserData = 42, KeyCode = 9, Autorepeat = 8;
+    private const int UserData = 42, KeyCode = 9, Autorepeat = 8, KeyboardType = 10;
     private const uint Utf8 = 0x08000100;
     private const uint CfRangeType = 4;
+    private const uint SessionTap = 1;
+    private static nint injectionSource;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct TextRange { public nint Start, Length; }
@@ -34,6 +36,8 @@ internal static class MacNative
     [DllImport(Graphics)] private static extern void CGEventKeyboardSetUnicodeString(nint value, nuint length, ushort[] text);
     [DllImport(Graphics)] private static extern nint CGEventCreateKeyboardEvent(nint source, ushort key, [MarshalAs(UnmanagedType.I1)] bool pressed);
     [DllImport(Graphics)] private static extern void CGEventPost(uint location, nint value);
+    [DllImport(Graphics)] private static extern void CGEventTapPostEvent(nint proxy, nint value);
+    [DllImport(Graphics)] private static extern nint CGEventSourceCreate(int state);
     [DllImport(Graphics)] [return: MarshalAs(UnmanagedType.I1)] internal static extern bool CGPreflightListenEventAccess();
     [DllImport(Graphics)] [return: MarshalAs(UnmanagedType.I1)] internal static extern bool CGRequestListenEventAccess();
     [DllImport(Graphics)] [return: MarshalAs(UnmanagedType.I1)] internal static extern bool CGPreflightPostEventAccess();
@@ -52,6 +56,8 @@ internal static class MacNative
     [DllImport(Foundation)] private static extern nint CFArrayGetValueAtIndex(nint array, nint index);
     [DllImport(Foundation)] private static extern nint CFGetTypeID(nint value);
     [DllImport(Foundation)] private static extern nint CFStringGetTypeID();
+    [DllImport(Foundation)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool CFBooleanGetValue(nint value);
+    [DllImport(Foundation)] private static extern nint CFStringCreateWithCharacters(nint allocator, ushort[] characters, nint length);
 
     [DllImport(Accessibility)] [return: MarshalAs(UnmanagedType.I1)] internal static extern bool AXIsProcessTrusted();
     [DllImport(Accessibility)] internal static extern nint AXUIElementCreateSystemWide();
@@ -62,12 +68,28 @@ internal static class MacNative
     [DllImport(Accessibility)] private static extern nint AXValueCreate(uint type, ref TextRange value);
     [DllImport(Accessibility)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool AXValueGetValue(nint value, uint type, out TextRange range);
     [DllImport(Accessibility)] internal static extern int AXUIElementIsAttributeSettable(nint element, nint attribute, out byte settable);
+    [DllImport(Accessibility)] private static extern int AXUIElementSetAttributeValue(nint element, nint attribute, nint value);
 
     [DllImport(InputSources)] private static extern nint TISCopyCurrentKeyboardInputSource();
     [DllImport(InputSources)] private static extern nint TISCreateInputSourceList(nint properties, [MarshalAs(UnmanagedType.I1)] bool includeInstalled);
     [DllImport(InputSources)] private static extern nint TISGetInputSourceProperty(nint source, nint name);
     [DllImport(InputSources)] private static extern int TISSelectInputSource(nint source);
+    [DllImport(InputSources)] private static extern byte LMGetKbdType();
     [DllImport("/usr/lib/libproc.dylib")] private static extern int proc_name(int pid, byte[] buffer, uint capacity);
+
+    internal readonly struct SourceQuery
+    {
+        internal readonly nint Languages, Type, LayoutKind, ModeKind, SelectCapable, Enabled;
+        internal SourceQuery(nint languages, nint type, nint layoutKind, nint modeKind, nint selectCapable, nint enabled)
+        {
+            Languages = languages;
+            Type = type;
+            LayoutKind = layoutKind;
+            ModeKind = modeKind;
+            SelectCapable = selectCapable;
+            Enabled = enabled;
+        }
+    }
 
     internal static nint Constant(string name) => CFStringCreateWithCString(0, name, Utf8);
     internal static nint CommonModes() => ExportedConstant(Foundation, "kCFRunLoopCommonModes");
@@ -142,30 +164,83 @@ internal static class MacNative
         catch (ArgumentException) { return ""; }
     }
 
-    internal static bool Replace(int remove, string insertion)
+    internal static bool ReplaceText(nint element, nint rangeAttribute, nint textAttribute, int utf16Remove, int keyRemove, string insertion, nint tapProxy)
     {
-        for (int index = 0; index < remove; index++) if (!PostKey(51, null)) return false;
-        foreach (var rune in insertion.EnumerateRunes())
-        {
-            string text = rune.ToString();
-            if (!PostKey(text == "\n" ? (ushort)36 : (ushort)0, text == "\n" ? null : text)) return false;
-        }
+        bool staged = false;
+        if (element != 0 && TryAccessibilityReplace(element, rangeAttribute, textAttribute, utf16Remove, insertion, out staged))
+            return true;
+        // Accessibility ranges are UTF-16. Backspace deletes a grapheme, so the key fallback uses keyRemove.
+        return Replace(staged ? 0 : keyRemove, insertion, tapProxy);
+    }
+
+    internal static bool Replace(int remove, string insertion, nint tapProxy = 0)
+    {
+        long keyboardType = LMGetKbdType();
+        if (keyboardType == 0) keyboardType = 44;
+        foreach (var step in MacTextInjection.Steps(remove, insertion))
+            if (!PostKey(step.Key, step.Unicode, tapProxy, keyboardType)) return false;
         return true;
     }
 
-    private static bool PostKey(ushort key, string? text)
+    private static bool TryAccessibilityReplace(nint element, nint rangeAttribute, nint textAttribute, int utf16Remove, string insertion, out bool staged)
     {
-        nint down = CGEventCreateKeyboardEvent(0, key, true);
-        nint up = CGEventCreateKeyboardEvent(0, key, false);
+        staged = false;
+        nint selection = Copy(element, rangeAttribute);
+        if (selection == 0) return false;
+        TextRange range;
+        try
+        {
+            if (!AXValueGetValue(selection, CfRangeType, out range)) return false;
+        }
+        finally { CFRelease(selection); }
+
+        if (utf16Remove > 0)
+        {
+            if (range.Length != 0 || range.Start < utf16Remove) return false;
+            var span = new TextRange { Start = range.Start - utf16Remove, Length = utf16Remove };
+            if (!SetRange(element, rangeAttribute, span)) return false;
+            staged = true;
+        }
+
+        var units = insertion.Select(ch => (ushort)ch).ToArray();
+        nint text = CFStringCreateWithCharacters(0, units, units.Length);
+        if (text == 0) return false;
+        try
+        {
+            if (AXUIElementSetAttributeValue(element, textAttribute, text) == 0) return true;
+        }
+        finally { CFRelease(text); }
+
+        if (staged && SetRange(element, rangeAttribute, new TextRange { Start = range.Start, Length = 0 })) staged = false;
+        return false;
+    }
+
+    private static bool SetRange(nint element, nint attribute, TextRange range)
+    {
+        nint value = AXValueCreate(CfRangeType, ref range);
+        if (value == 0) return false;
+        try { return AXUIElementSetAttributeValue(element, attribute, value) == 0; }
+        finally { CFRelease(value); }
+    }
+
+    private static bool PostKey(ushort key, string? text, nint tapProxy, long keyboardType)
+    {
+        if (injectionSource == 0) injectionSource = CGEventSourceCreate(1);
+        nint down = CGEventCreateKeyboardEvent(injectionSource, key, true);
+        nint up = CGEventCreateKeyboardEvent(injectionSource, key, false);
         try
         {
             if (down == 0 || up == 0) return false;
-            if (text is not null) CGEventKeyboardSetUnicodeString(down, (nuint)text.Length, text.Select(ch => (ushort)ch).ToArray());
+            ushort[]? units = text is null ? null : text.Select(ch => (ushort)ch).ToArray();
             foreach (nint value in new[] { down, up })
             {
                 CGEventSetFlags(value, 0);
+                CGEventSetIntegerValueField(value, KeyboardType, keyboardType);
+                // macOS 15 and later, including 26/27, drop the character unless key-up carries it too.
+                if (units is not null) CGEventKeyboardSetUnicodeString(value, (nuint)units.Length, units);
                 CGEventSetIntegerValueField(value, UserData, Marker);
-                CGEventPost(0, value);
+                if (tapProxy != 0) CGEventTapPostEvent(tapProxy, value);
+                else CGEventPost(SessionTap, value);
             }
             return true;
         }
@@ -184,22 +259,54 @@ internal static class MacNative
         finally { CFRelease(current); }
     }
 
-    internal static void SwitchLayout(Alphabet target, nint languagesProperty, nint sourceTypeProperty, nint keyboardLayoutType)
+    internal static bool SwitchLayout(Alphabet target, SourceQuery query)
     {
-        if (target == Alphabet.Other || Layout(languagesProperty) == target) return;
+        if (target == Alphabet.Other || Layout(query.Languages) == target) return true;
+        string language = target == Alphabet.English ? "en" : "ru";
         nint sources = TISCreateInputSourceList(0, false);
-        if (sources == 0) return;
+        if (sources == 0) return false;
         try
         {
-            for (nint index = 0; index < CFArrayGetCount(sources); index++)
+            int count = (int)CFArrayGetCount(sources);
+            var described = new MacInputSource[count];
+            var handles = new nint[count];
+            for (int index = 0; index < count; index++)
             {
                 nint source = CFArrayGetValueAtIndex(sources, index);
-                nint type = TISGetInputSourceProperty(source, sourceTypeProperty);
-                if (type != 0 && CFEqual(type, keyboardLayoutType) &&
-                    Language(source, languagesProperty) == target && TISSelectInputSource(source) == 0) return;
+                handles[index] = source;
+                described[index] = Describe(source, query);
             }
+
+            int chosen = MacInputSourceSelection.Choose(described, language);
+            if (chosen < 0) return false;
+            return TISSelectInputSource(handles[chosen]) == 0;
         }
         finally { CFRelease(sources); }
+    }
+
+    private static MacInputSource Describe(nint source, SourceQuery query)
+    {
+        nint type = TISGetInputSourceProperty(source, query.Type);
+        var kind = MacInputSourceKind.Other;
+        if (type != 0 && query.LayoutKind != 0 && CFEqual(type, query.LayoutKind)) kind = MacInputSourceKind.KeyboardLayout;
+        else if (type != 0 && query.ModeKind != 0 && CFEqual(type, query.ModeKind)) kind = MacInputSourceKind.KeyboardInputMode;
+        return new MacInputSource(LanguageCode(source, query.Languages), kind,
+            Flag(source, query.SelectCapable, true), Flag(source, query.Enabled, true));
+    }
+
+    private static bool Flag(nint source, nint property, bool fallback)
+    {
+        if (property == 0) return fallback;
+        nint value = TISGetInputSourceProperty(source, property);
+        return value == 0 ? fallback : CFBooleanGetValue(value);
+    }
+
+    private static string LanguageCode(nint source, nint property)
+    {
+        nint languages = TISGetInputSourceProperty(source, property);
+        if (languages == 0 || CFArrayGetCount(languages) == 0) return "";
+        string? tag = StringValue(CFArrayGetValueAtIndex(languages, 0), 24);
+        return tag?.Split('-', '_')[0] switch { "en" => "en", "ru" => "ru", _ => "" };
     }
 
     private static Alphabet Language(nint source, nint property)

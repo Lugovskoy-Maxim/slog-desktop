@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Slog.Core.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/KeyFlow/MacInputSources.cs" />
+    <Compile Include="../../src/KeyFlow/PlatformInput.cs" />
+    <Compile Include="../../src/KeyFlow/InputChecks.cs" />
+    <Compile Include="../../src/KeyFlow/LicenseGate.cs" />
+    <Compile Include="../../src/KeyFlow/LicenseSecret.cs" />
+    <Compile Include="../../src/KeyFlow/Preferences.cs" />
+  </ItemGroup>
+</Project>

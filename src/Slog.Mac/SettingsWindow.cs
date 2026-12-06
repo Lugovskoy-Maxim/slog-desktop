@@ -14,9 +14,9 @@ namespace Slog.Mac;
 
 internal sealed class SettingsWindow : Window
 {
-    private static readonly IBrush Canvas = Brush.Parse("#F4F6F0"), Sidebar = Brush.Parse("#172F25"),
-        Ink = Brush.Parse("#172C22"), Muted = Brush.Parse("#4C6256"), BorderTone = Brush.Parse("#D8E1D7"),
-        Light = Brush.Parse("#E3F1E4"), Accent = Brush.Parse("#245B42");
+    private static readonly IBrush Canvas = Brush.Parse("#F2F2F7"), Sidebar = Brush.Parse("#FFFFFF"),
+        Ink = Brush.Parse("#1C1C1E"), Muted = Brush.Parse("#8E8E93"), BorderTone = Brush.Parse("#E5E5EA"),
+        Light = Brush.Parse("#E7F3FF"), Accent = Brush.Parse("#3390EC"), Field = Brush.Parse("#F2F2F7");
     private static readonly (ActionId Id, string Title)[] Actions =
     [
         (ActionId.Convert, "Исправить раскладку"), (ActionId.ChangeCase, "Изменить регистр"),
@@ -38,7 +38,8 @@ internal sealed class SettingsWindow : Window
     private readonly ContentControl page = new();
     private readonly StackPanel nav = new() { Spacing = 5 };
     private readonly TextBlock status = Label("", 13, Muted);
-    private readonly TextBox demo = EditBox(76, ""), words = EditBox(200, ""), replacements = EditBox(220, ""), exclusions = EditBox(180, "");
+    private readonly TextBox demo = EditBox(64, ""), words = EditBox(200, ""), replacements = EditBox(220, ""), exclusions = EditBox(180, ""),
+        licenseKey = EditBox(52, "");
     private Preferences settings;
     private TextBlock? updateMessage;
     private Button? checkUpdate, downloadUpdate;
@@ -53,19 +54,21 @@ internal sealed class SettingsWindow : Window
         this.rules = rules;
         this.store = store;
         this.exit = exit;
-        settings = store.Load();
+        settings = LicenseGate.StartTrialIfNeeded(store, store.Load());
         rules.Configure(settings);
         words.Text = settings.Words;
         replacements.Text = settings.Replacements;
         exclusions.Text = settings.Exclusions;
         Title = "Слог";
-        Width = 990;
-        Height = 755;
-        MinWidth = 750;
-        MinHeight = 570;
+        Width = 1040;
+        Height = 900;
+        MinWidth = 840;
+        MinHeight = 700;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Canvas;
         Foreground = Ink;
+        FontFamily = new FontFamily(".AppleSystemUIFont, Inter, Segoe UI");
+        FontSize = 14;
 
         using var image = AssetLoader.Open(new Uri("avares://Slog/Assets/Slog.png"));
         Icon = new WindowIcon(image);
@@ -74,7 +77,7 @@ internal sealed class SettingsWindow : Window
         trayToggle = new NativeMenuItem();
         trayToggle.Click += (_, _) => Toggle();
         trayUpdates = new NativeMenuItem("Обновления");
-        trayUpdates.Click += (_, _) => { OpenWindow(); ShowSection(5); };
+        trayUpdates.Click += (_, _) => { OpenWindow(); ShowSection(6); };
         var quit = new NativeMenuItem("Выйти из Слога");
         quit.Click += (_, _) => Quit();
         tray = new TrayIcon { Icon = Icon, IsVisible = true, ToolTipText = "Слог", Menu = new NativeMenu() };
@@ -128,7 +131,9 @@ internal sealed class SettingsWindow : Window
         {
             if (key.Key == Key.Space && key.KeyModifiers == KeyModifiers.None && CorrectDemo()) key.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        status.Text = store.Warning ?? "Настройки сохраняются на этом Mac.";
+        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
+        status.Text = store.Warning ?? access.BlockMessage ?? (access.Title == "Пробный период"
+            ? access.Detail : "Настройки сохраняются на этом Mac.");
         UpdateTray();
         ShowSection(0);
         Closing += (_, args) => { if (!quitting) { args.Cancel = true; Hide(); } };
@@ -139,9 +144,9 @@ internal sealed class SettingsWindow : Window
     {
         var logo = new Image { Width = 36, Height = 36, Source = new Avalonia.Media.Imaging.Bitmap(
             AssetLoader.Open(new Uri("avares://Slog/Assets/Slog.png"))) };
-        var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 0, 0, 29) };
+        var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(8, 0, 0, 26) };
         brand.Children.Add(logo);
-        var brandTitle = Label("Слог", 26, Brushes.White, bold: true);
+        var brandTitle = Label("Слог", 22, Ink, bold: true);
         brandTitle.VerticalAlignment = VerticalAlignment.Center;
         brand.Children.Add(brandTitle);
         var rail = new DockPanel { LastChildFill = false };
@@ -149,23 +154,31 @@ internal sealed class SettingsWindow : Window
         rail.Children.Add(brand);
         DockPanel.SetDock(nav, Dock.Top);
         rail.Children.Add(nav);
-        var languages = Label("Русский / English", 13, Brush.Parse("#C3D9CA"));
-        languages.Margin = new Thickness(8, 0, 0, 0);
+        var languages = Label("Русский  ·  English", 13, Muted);
+        languages.Margin = new Thickness(12, 0, 0, 4);
         DockPanel.SetDock(languages, Dock.Bottom);
         rail.Children.Add(languages);
 
-        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("210,*"), RowDefinitions = new RowDefinitions("*,Auto") };
-        var menu = new Border { Background = Sidebar, Padding = new Thickness(18, 25, 18, 18), Child = rail };
+        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("236,*"), RowDefinitions = new RowDefinitions("*,Auto") };
+        var menu = new Border
+        {
+            Background = Sidebar, Padding = new Thickness(14, 22, 12, 16), Child = rail,
+            BorderBrush = BorderTone, BorderThickness = new Thickness(0, 0, 1, 0)
+        };
         Grid.SetRowSpan(menu, 2);
         layout.Children.Add(menu);
         var scroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = new Border { Padding = new Thickness(30, 25, 32, 12), Child = page }
+            Content = new Border { Padding = new Thickness(32, 26, 36, 12), Child = page }
         };
         Grid.SetColumn(scroll, 1);
         layout.Children.Add(scroll);
-        var footer = new Border { Padding = new Thickness(30, 10), Background = Brush.Parse("#F9FBF7"), Child = status };
+        var footer = new Border
+        {
+            Padding = new Thickness(32, 10), Background = Brushes.White, Child = status,
+            BorderBrush = BorderTone, BorderThickness = new Thickness(0, 1, 0, 0)
+        };
         Grid.SetColumn(footer, 1);
         Grid.SetRow(footer, 1);
         layout.Children.Add(footer);
@@ -176,15 +189,19 @@ internal sealed class SettingsWindow : Window
     {
         section = index;
         nav.Children.Clear();
-        string[] labels = ["Обзор", "Словари", "Автозамены", "Горячие клавиши", "Исключения", "Обновления"];
+        string[] labels = ["Обзор", "Словари", "Автозамены", "Горячие клавиши", "Исключения", "Лицензия", "Обновления"];
         for (int i = 0; i < labels.Length; i++)
         {
             int target = i;
             Button tab = ActionButton(labels[i], () => ShowSection(target));
             tab.HorizontalAlignment = HorizontalAlignment.Stretch;
             tab.HorizontalContentAlignment = HorizontalAlignment.Left;
-            tab.Background = i == section ? Brush.Parse("#D9F0DC") : Brushes.Transparent;
-            tab.Foreground = i == section ? Ink : Brush.Parse("#DDE8DF");
+            tab.Background = i == section ? Brush.Parse("#E7F3FF") : Brushes.Transparent;
+            tab.Foreground = i == section ? Accent : Ink;
+            tab.FontWeight = i == section ? FontWeight.SemiBold : FontWeight.Normal;
+            tab.Padding = new Thickness(12, 9);
+            tab.CornerRadius = new CornerRadius(12);
+            tab.BorderThickness = new Thickness(0);
             nav.Children.Add(tab);
         }
         // Detach the previous page before reusing a user's draft editor.
@@ -192,7 +209,7 @@ internal sealed class SettingsWindow : Window
         page.Content = null;
         page.Content = index switch
         {
-            0 => Overview(), 1 => Dictionaries(), 2 => Replacements(), 3 => Shortcuts(), 4 => Exclusions(), _ => Updates()
+            0 => Overview(), 1 => Dictionaries(), 2 => Replacements(), 3 => Shortcuts(), 4 => Exclusions(), 5 => LicensePage(), _ => Updates()
         };
     }
 
@@ -201,7 +218,7 @@ internal sealed class SettingsWindow : Window
         if (root is Panel panel)
             foreach (Control child in panel.Children.ToArray())
             {
-                if (child == demo || child == words || child == replacements || child == exclusions) panel.Children.Remove(child);
+                if (child == demo || child == words || child == replacements || child == exclusions || child == licenseKey) panel.Children.Remove(child);
                 else DetachEditors(child);
             }
         else if (root is Border { Child: { } child }) DetachEditors(child);
@@ -222,8 +239,8 @@ internal sealed class SettingsWindow : Window
             ToggleBox("Исправлять опечатки", settings.AutoTypos, enabled => settings with { AutoTypos = enabled }),
             contextual, ToggleBox("Исправлять две заглавные буквы", settings.FixShift, enabled => settings with { FixShift = enabled }),
             ToggleBox("Подставлять символы и фразы", settings.Expand, enabled => settings with { Expand = enabled }))));
-        view.Children.Add(Card(Group(Label("Попробуйте здесь", 18, Ink, true), Label("Введите ghbdtn или black teaa и нажмите пробел.", 14, Muted),
-            demo, ActionButton("Проверить на примере", () => { demo.Text = "ghbdtn"; demo.CaretIndex = 6; demo.Focus(); CorrectDemo(); }))));
+        view.Children.Add(Card(Group(Label("Попробуйте здесь", 16, Ink, true), Bubble("Введите ghbdtn или black teaa и нажмите пробел."),
+            demo, ActionButton("Проверить на примере", () => { demo.Text = "ghbdtn"; demo.CaretIndex = 6; demo.Focus(); CorrectDemo(); }, true))));
         return view;
     }
 
@@ -248,7 +265,7 @@ internal sealed class SettingsWindow : Window
     private StackPanel Replacements()
     {
         var view = Header("Автозамены", "Слог подставляет знак или фразу после пробела.");
-        view.Children.Add(Card(Group(Label("Правила замены", 18, Ink, true), Label("Одно правило на строку, например (c) = ©.", 14, Muted),
+        view.Children.Add(Card(Group(Label("Правила замены", 16, Ink, true), Bubble("Одно правило на строку, например (c) = ©."),
             replacements, ActionButton("Сохранить", () =>
             {
                 string text = replacements.Text ?? "";
@@ -267,9 +284,32 @@ internal sealed class SettingsWindow : Window
         return view;
     }
 
+    private StackPanel LicensePage()
+    {
+        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
+        if (string.IsNullOrEmpty(licenseKey.Text)) licenseKey.Text = settings.LicenseKey;
+        var view = Header("Лицензия", "Первые 14 дней Слог исправляет ввод без ключа. Проверка ключа остаётся на этом Mac.");
+        view.Children.Add(Card(Group(Label(access.Title, 18, Ink, true), Label(access.Detail, 14, Muted),
+            Label("Лицензионный ключ", 14, Muted), licenseKey,
+            ActionButton("Активировать", ActivateLicense, true),
+            Label("Ключи разработки подписывает секрет в LicenseSecret.cs. Перед продажей замените его. Платёжный сервис не подключён.", 13, Muted))));
+        return view;
+    }
+
+    private void ActivateLicense()
+    {
+        string key = (licenseKey.Text ?? "").Trim();
+        if (!LicenseKeys.TryRead(key, DateTime.UtcNow, out string detail))
+        {
+            status.Text = "Ключ не подошёл. Проверьте строку. Ключи разработки выпускает tools/IssueLicense.cs.";
+            return;
+        }
+        if (Save(settings with { LicenseKey = key }, detail) && section == 5) ShowSection(5);
+    }
+
     private StackPanel Updates()
     {
-        var view = Group(Label("Обновления", 31, Ink, true));
+        var view = Group(Label("Обновления", 28, Ink, true));
         updateMessage = Label(update.Message, 14, Muted);
         checkUpdate = ActionButton("Проверить сейчас", () => _ = update.CheckAsync(automatic: false));
         downloadUpdate = ActionButton("Скачать обновление", () => _ = update.DownloadAsync(SaveUpdateArchive,
@@ -284,7 +324,7 @@ internal sealed class SettingsWindow : Window
 
     private void RefreshUpdateView()
     {
-        if (section != 5 || updateMessage is null || checkUpdate is null || downloadUpdate is null) return;
+        if (section != 6 || updateMessage is null || checkUpdate is null || downloadUpdate is null) return;
         updateMessage.Text = update.Message;
         checkUpdate.IsEnabled = !update.Busy;
         downloadUpdate.IsEnabled = !update.Busy;
@@ -475,15 +515,25 @@ internal sealed class SettingsWindow : Window
         demo.SelectionStart = demo.SelectionEnd = demo.CaretIndex;
     }
 
-    private CheckBox ToggleBox(string label, bool isChecked, Func<bool, Preferences> apply)
+    private Control ToggleBox(string label, bool isChecked, Func<bool, Preferences> apply)
     {
-        var box = new CheckBox { Content = label, IsChecked = isChecked };
-        box.IsCheckedChanged += (_, _) =>
+        var toggle = new ToggleSwitch
         {
-            Save(apply(box.IsChecked == true), "Настройки сохранены.");
+            IsChecked = isChecked, OnContent = "", OffContent = "", MinWidth = 48,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        toggle.IsCheckedChanged += (_, _) =>
+        {
+            Save(apply(toggle.IsChecked == true), "Настройки сохранены.");
             if (label == "Исправлять опечатки") ShowSection(0);
         };
-        return box;
+        var caption = Label(label, 15, Ink);
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), MinHeight = 36 };
+        row.Children.Add(caption);
+        Grid.SetColumn(toggle, 1);
+        row.Children.Add(toggle);
+        return row;
     }
 
     private bool Save(Preferences updated, string message)
@@ -524,12 +574,17 @@ internal sealed class SettingsWindow : Window
     private void OpenWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void Quit() { quitting = true; Close(); exit(); }
 
-    private static StackPanel Header(string title, string description) => Group(Label(title, 31, Ink, true), Label(description, 14, Muted));
+    private static StackPanel Header(string title, string description) => Group(Label(title, 28, Ink, true), Label(description, 14, Muted));
     private static TextBlock Label(string text, double size, IBrush color, bool bold = false) => new()
     { Text = text, FontSize = size, Foreground = color, FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, TextWrapping = TextWrapping.Wrap };
     private static Border Card(Control content, IBrush? background = null) => new()
-    { Child = content, Padding = new Thickness(18), CornerRadius = new CornerRadius(15), Background = background ?? Brushes.White,
-        BorderBrush = BorderTone, BorderThickness = new Thickness(1), Margin = new Thickness(0, 5, 0, 0) };
+    { Child = content, Padding = new Thickness(18), CornerRadius = new CornerRadius(16), Background = background ?? Brushes.White,
+        BorderBrush = BorderTone, BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 6) };
+    private static Border Bubble(string text) => new()
+    {
+        Background = Field, CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 10),
+        HorizontalAlignment = HorizontalAlignment.Left, Child = Label(text, 14, Ink)
+    };
     private static StackPanel Group(params Control[] controls)
     {
         var panel = new StackPanel { Spacing = 9 };
@@ -539,11 +594,20 @@ internal sealed class SettingsWindow : Window
     private static StackPanel Row(params Control[] controls)
     { var panel = Group(controls); panel.Orientation = Orientation.Horizontal; return panel; }
     private static TextBox EditBox(double height, string text) => new()
-    { Height = height, Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Background = Brush.Parse("#F9FBF7") };
+    {
+        Height = height, Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+        Background = Brushes.White, CornerRadius = new CornerRadius(16), Padding = new Thickness(12, 8),
+        BorderBrush = BorderTone, BorderThickness = new Thickness(1)
+    };
     private static Button ActionButton(string title, Action action, bool primary = false)
     {
-        var button = new Button { Content = title, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 8), Background = primary ? Accent : Brush.Parse("#ECF2E9"), Foreground = primary ? Brushes.White : Ink };
+        var button = new Button
+        {
+            Content = title, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(16, 8), MinHeight = 36, FontWeight = FontWeight.SemiBold,
+            Background = primary ? Accent : Field, Foreground = primary ? Brushes.White : Ink,
+            BorderBrush = primary ? Accent : BorderTone, BorderThickness = new Thickness(1)
+        };
         button.Click += (_, _) => action();
         return button;
     }
