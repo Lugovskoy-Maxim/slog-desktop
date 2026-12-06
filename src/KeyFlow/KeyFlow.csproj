@@ -13,7 +13,7 @@
     <ApplicationIcon>Data/KeyFlow.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Data/*.gz;Data/ru-typos.tsv;Data/KeyFlow.ico" />
+    <EmbeddedResource Include="Data/*.gz;Data/ru-typos.tsv;Data/names.txt;Data/KeyFlow.ico" />
     <Resource Include="Data/KeyFlow.ico" />
   </ItemGroup>
 </Project>

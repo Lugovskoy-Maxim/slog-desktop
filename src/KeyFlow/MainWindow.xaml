@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Слог" Icon="Data/KeyFlow.ico" Width="1040" Height="900" MinWidth="840" MinHeight="700"
-        Background="#F2F2F7" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Canvas}" WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI Variable Text, Segoe UI, Noto Sans, DejaVu Sans, Global User Interface" Foreground="#1C1C1E"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
@@ -11,6 +11,9 @@
         <SolidColorBrush x:Key="Muted" Color="#8E8E93" />
         <SolidColorBrush x:Key="Stroke" Color="#E5E5EA" />
         <SolidColorBrush x:Key="Canvas" Color="#F2F2F7" />
+        <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="Field" Color="#F2F2F7" />
+        <SolidColorBrush x:Key="NavOn" Color="#E7F3FF" />
         <Style TargetType="TextBlock">
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
@@ -33,7 +36,7 @@
             <Setter Property="Margin" Value="0,0,0,12" />
         </Style>
         <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="White" />
+            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="16" />
@@ -42,7 +45,7 @@
             <Setter Property="SnapsToDevicePixels" Value="True" />
         </Style>
         <Style x:Key="Nav" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="#1C1C1E" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="FontSize" Value="15" />
             <Setter Property="Margin" Value="0,1" />
@@ -57,10 +60,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="#F2F2F7" />
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Field}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="#E7F3FF" />
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource NavOn}" />
                                 <Setter Property="Foreground" Value="#2481CC" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
@@ -77,7 +80,7 @@
             <Setter Property="FontSize" Value="14" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Padding" Value="16,8" />
-            <Setter Property="Background" Value="#F2F2F7" />
+            <Setter Property="Background" Value="{DynamicResource Field}" />
             <Setter Property="Foreground" Value="#1C1C1E" />
             <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
             <Setter Property="MinHeight" Value="36" />
@@ -155,8 +158,8 @@
             <Setter Property="FontSize" Value="15" />
             <Setter Property="Padding" Value="12,10" />
             <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
-            <Setter Property="Background" Value="White" />
-            <Setter Property="Foreground" Value="{StaticResource Ink}" />
+            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="CaretBrush" Value="#3390EC" />
             <Setter Property="SelectionBrush" Value="#B7D9F8" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -187,11 +190,11 @@
             <ColumnDefinition Width="236" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <Border Background="White" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0" Padding="16,22,14,16">
+        <Border x:Name="Navigation" Background="{DynamicResource CardBrush}" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0" Padding="16,22,14,16">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,28">
                     <Image Source="Data/KeyFlow.ico" Width="34" Height="34" Margin="0,0,10,0" />
-                    <TextBlock Text="Слог" Foreground="#1C1C1E" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="Слог" Foreground="{DynamicResource Ink}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Bottom" Text="Русский  ·  English" Foreground="#8E8E93" FontSize="13" Margin="12,16,0,4" />
                 <StackPanel>
@@ -210,8 +213,31 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="#F2F2F7">
+            <ScrollViewer x:Name="Pages" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="{DynamicResource Canvas}">
                 <Grid Margin="32,26,36,12">
+                    <StackPanel x:Name="Wizard" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource Title}" Text="Первый запуск" />
+                        <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18" Text="Слог готов исправлять ввод. Три вещи стоит проверить один раз." />
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Section}" Text="Раскладки" />
+                                <TextBlock Style="{StaticResource Caption}" Text="Добавьте русскую и английскую раскладки: стандартные ЙЦУКЕН и QWERTY. Без них текст заменится, а язык ввода может не переключиться." />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Section}" Text="Пробный период" />
+                                <TextBlock Style="{StaticResource Caption}" Text="14 дней исправление ввода работает без ключа. Дата начала записана в settings.json. Поле «Попробуйте здесь» остаётся доступным и после окончания срока." />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Section}" Text="Разрешение для перехвата" />
+                                <TextBlock Style="{StaticResource Caption}" Text="Слогу нужен низкоуровневый перехват клавиатуры и мыши. Отдельное окно Windows для этого не показывает. Если система запретит перехват, строка состояния скажет об этом." />
+                            </StackPanel>
+                        </Border>
+                        <Button Content="Начать" Style="{StaticResource Primary}" Click="FinishWizard" HorizontalAlignment="Left" />
+                    </StackPanel>
                     <StackPanel x:Name="Overview">
                         <TextBlock Style="{StaticResource Title}" Text="Исправление ввода" />
                         <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18" Text="Автоматическая смена раскладки и исправление текста в Windows." />
@@ -231,7 +257,14 @@
                                 <TextBlock Style="{StaticResource Section}" Text="Автоматические действия" />
                                 <CheckBox x:Name="AutoLayout" Content="Менять раскладку слова после пробела" Click="OptionsChanged" />
                                 <CheckBox x:Name="FixShift" Content="Исправлять две заглавные буквы в начале слова" Click="OptionsChanged" />
+                                <CheckBox x:Name="FixCapsLock" Content="Исправлять случайный Caps Lock" Click="OptionsChanged" />
+                                <CheckBox x:Name="FixDoubleSpace" Content="Убирать двойной пробел" Click="OptionsChanged" />
                                 <CheckBox x:Name="AutoTypos" Content="Исправлять однозначные опечатки по словарям" Click="OptionsChanged" />
+                                <CheckBox x:Name="PhraseLayout" Content="Исправлять всю фразу в чужой раскладке" Click="OptionsChanged" />
+                                <CheckBox x:Name="RussianTypography" Content="Русские кавычки и тире" Click="OptionsChanged" />
+                                <CheckBox x:Name="OfferChoices" Content="При низкой уверенности предлагать два варианта" Click="OptionsChanged" />
+                                <CheckBox x:Name="SignalReplacements" Content="Короткий сигнал при замене" Click="OptionsChanged" />
+                                <CheckBox x:Name="ShowCaretBadge" Content="Показывать RU/EN у курсора" Click="OptionsChanged" />
                                 <CheckBox x:Name="ContextTypos" Content="Учитывать предыдущее слово при исправлении опечаток" Click="OptionsChanged" />
                                 <CheckBox x:Name="Expand" Content="Подставлять символы и фразы после пробела" Click="OptionsChanged" Margin="0" />
                             </StackPanel>
@@ -291,8 +324,12 @@
                                 <Border Background="#F2F2F7" CornerRadius="16" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,40,12">
                                     <TextBlock Style="{StaticResource Caption}" Foreground="#3A3A3C" Text="Одно правило на строку. Например, (c) = © или adr = Мой адрес." />
                                 </Border>
-                                <TextBox x:Name="ReplacementEditor" AutomationProperties.Name="Правила автозамены" Height="270" />
-                                <Button Content="Сохранить" Style="{StaticResource Primary}" Click="SaveRules" HorizontalAlignment="Left" Margin="0,14,0,0" />
+                                <TextBox x:Name="ReplacementEditor" AutomationProperties.Name="Правила автозамены" Height="220" />
+                                <TextBlock x:Name="RulePreview" Style="{StaticResource Caption}" Margin="0,10,0,0" />
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button Content="Импорт файла" Click="ImportLists" Margin="0,0,8,0" />
+                                    <Button Content="Сохранить" Style="{StaticResource Primary}" Click="SaveRules" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -316,6 +353,7 @@
                                 <TextBox x:Name="ExcludedApps" AutomationProperties.Name="Исключённые программы" Height="220" />
                                 <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                                     <Button Content="Выбрать EXE" Click="PickProgram" Margin="0,0,8,0" />
+                                    <Button Content="Импорт файла" Click="ImportLists" Margin="0,0,8,0" />
                                     <Button Content="Сохранить" Style="{StaticResource Primary}" Click="SaveExclusions" />
                                 </StackPanel>
                             </StackPanel>
@@ -346,6 +384,8 @@
                                 <TextBlock x:Name="InstalledVersion" Style="{StaticResource Section}" />
                                 <TextBlock x:Name="UpdateMessage" Style="{StaticResource Caption}" Margin="0,0,0,16"
                                            AutomationProperties.LiveSetting="Polite" />
+                                <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,12"
+                                           Text="Проверка ничего не скачивает и не показывает окно. Установка начинается только по кнопке." />
                                 <CheckBox x:Name="AutoCheckUpdates" Content="Автоматически проверять наличие новых версий" Click="OptionsChanged" />
                                 <WrapPanel>
                                     <Button x:Name="CheckUpdate" Content="Проверить сейчас" Click="CheckForUpdate" Margin="0,0,8,5" />
@@ -357,7 +397,7 @@
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
-            <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Stroke}" Background="White" Padding="32,10">
+            <Border x:Name="StatusBar" Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Stroke}" Background="{DynamicResource CardBrush}" Padding="32,10">
                 <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" MinHeight="20" AutomationProperties.LiveSetting="Polite" />
             </Border>
         </Grid>

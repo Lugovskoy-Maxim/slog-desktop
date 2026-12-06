@@ -67,6 +67,28 @@ internal static class MacNative
     [DllImport(Accessibility)] private static extern int AXUIElementCopyParameterizedAttributeValue(nint element, nint attribute, nint parameter, out nint result);
     [DllImport(Accessibility)] private static extern nint AXValueCreate(uint type, ref TextRange value);
     [DllImport(Accessibility)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool AXValueGetValue(nint value, uint type, out TextRange range);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AxPoint { public double X, Y; }
+
+    [DllImport(Accessibility, EntryPoint = "AXValueGetValue")]
+    [return: MarshalAs(UnmanagedType.I1)]
+    private static extern bool ReadPoint(nint value, uint type, out AxPoint point);
+
+    internal static bool TryElementOrigin(nint element, nint positionAttribute, out int x, out int y)
+    {
+        x = y = 0;
+        nint value = Copy(element, positionAttribute);
+        if (value == 0) return false;
+        try
+        {
+            if (!ReadPoint(value, 1, out AxPoint point)) return false;
+            x = (int)point.X;
+            y = (int)point.Y;
+            return true;
+        }
+        finally { CFRelease(value); }
+    }
     [DllImport(Accessibility)] internal static extern int AXUIElementIsAttributeSettable(nint element, nint attribute, out byte settable);
     [DllImport(Accessibility)] private static extern int AXUIElementSetAttributeValue(nint element, nint attribute, nint value);
 

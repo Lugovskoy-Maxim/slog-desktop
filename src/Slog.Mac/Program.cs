@@ -32,7 +32,7 @@ internal sealed class SlogApplication : Application
 {
     public override void Initialize()
     {
-        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Default;
         Styles.Add(new FluentTheme());
     }
 

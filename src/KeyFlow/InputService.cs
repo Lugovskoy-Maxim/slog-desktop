@@ -32,7 +32,11 @@ internal sealed class InputService : IDisposable
     private TypedWord? lastWord;
     private TypedWord? precedingLetter;
     private Edit? lastEdit;
+    private readonly LayoutRun phrase = new();
     private string contextWord = "";
+    private string olderContext = "";
+    private bool endedWithSpace;
+    private string? pendingChoice;
     private bool ignoreToken;
     private int generation;
     private int pauseShortcutCapture;
@@ -44,6 +48,9 @@ internal sealed class InputService : IDisposable
 
     public event Action<string>? Status;
     public event Action? ToggleRequested;
+    public event Action? Replaced;
+    public event Action<string, string, string>? ChoiceRequested;
+    public event Action<string>? KeepWord;
     public Action<ActionId>? LocalShortcut { get; set; }
 
     public InputService(TextRules rules, Preferences preferences, bool testInput)
@@ -217,6 +224,7 @@ internal sealed class InputService : IDisposable
         if (!focus.SameControl(lastFocus))
         {
             ClearText();
+            rules.ResetQuotes();
             lastFocus = focus;
         }
         else if (focus.Layout != lastFocus.Layout)
@@ -266,6 +274,7 @@ internal sealed class InputService : IDisposable
             return false;
         }
         lastWord = null;
+        endedWithSpace = false;
         if (token.Length >= 64 || char.IsWhiteSpace(character) || char.IsControl(character))
         {
             ClearText();
@@ -289,6 +298,8 @@ internal sealed class InputService : IDisposable
 
         if (token.Length == 0)
         {
+            if (TextRules.SwallowExtraSpace(preferences.FixDoubleSpace, endedWithSpace)) return true;
+            endedWithSpace = true;
             lastWord = lastWord is { Tail.Length: < 16 } word ? word with { Tail = word.Tail + " " } : null;
             precedingLetter = precedingLetter is { Tail.Length: < 16 } letter ? letter with { Tail = letter.Tail + " " } : null;
             AppendUndo(' ');
@@ -297,11 +308,30 @@ internal sealed class InputService : IDisposable
 
         string previous = token.ToString();
         token.Clear();
+        string savedContext = contextWord;
         var deferred = precedingLetter;
+        var prior = lastWord;
         lastWord = new(previous, " ", focus.Alphabet);
         precedingLetter = previous.Length == 1 && preferences.AutoLayout ? lastWord : null;
+        if (phrase.Count > 0 && rules.ConvertPhrase(phrase.With(previous), focus.Alphabet, preferences) is { } phraseText &&
+            phraseText != phrase.With(previous))
+        {
+            string joined = phrase.With(previous);
+            if (!Win32.Replace(joined.Length, phraseText, space: true)) { ClearText(); return false; }
+            Alphabet layout = TextRules.DominantAlphabet(phraseText);
+            lastEdit = new(joined, phraseText, " ", focus.Alphabet, layout);
+            precedingLetter = null;
+            phrase.Clear();
+            lastWord = new(phraseText, " ", layout == Alphabet.Other ? focus.Alphabet : layout);
+            olderContext = savedContext;
+            contextWord = TextRules.ContextWord(phraseText);
+            endedWithSpace = true;
+            if (!ChangeLayout(focus, layout)) ReportLayoutFailure();
+            NotifyReplaced();
+            return true;
+        }
+
         var correction = rules.Correct(previous, focus.Alphabet, preferences, contextWord);
-        contextWord = TextRules.ContextWord(previous);
         string original = previous;
         bool pair = false;
         if (correction is null && deferred is not null && rules.CorrectPrecedingLetter(deferred.Text, previous, preferences) is { } first)
@@ -310,17 +340,57 @@ internal sealed class InputService : IDisposable
             original = deferred.Text + deferred.Tail + previous;
             correction = (first + deferred.Tail + previous, Alphabet.Other);
         }
+        if (correction is null && prior is { Tail: " " } && olderContext.Length != 0 &&
+            rules.CorrectInPhrase(olderContext, prior.Text, previous, focus.Alphabet, preferences) is { } fixedPrior)
+        {
+            pair = true;
+            original = prior.Text + prior.Tail + previous;
+            correction = (fixedPrior + prior.Tail + previous, Alphabet.Other);
+            savedContext = TextRules.ContextWord(fixedPrior);
+        }
+        if (correction is null && rules.LowConfidenceChoice(previous, focus.Alphabet, preferences, contextWord) is { } choice)
+        {
+            pendingChoice = previous;
+            ChoiceRequested?.Invoke(previous, choice.First, choice.Second);
+            olderContext = savedContext;
+            contextWord = TextRules.ContextWord(previous);
+            phrase.Clear();
+            endedWithSpace = true;
+            AppendUndo(' ');
+            return false;
+        }
         if (correction is not { } result || result.Text == previous)
         {
+            if (correction is null && TextRules.GetAlphabet(previous) == focus.Alphabet) phrase.Add(previous);
+            else phrase.Clear();
+            olderContext = savedContext;
+            contextWord = TextRules.ContextWord(previous);
+            endedWithSpace = true;
             AppendUndo(' ');
             return false;
         }
         if (!Win32.Replace(original.Length, result.Text, space: true)) { ClearText(); return false; }
         lastEdit = new(original, result.Text, " ", result.Layout == Alphabet.Other ? Alphabet.Other : focus.Alphabet, result.Layout);
         precedingLetter = null;
+        phrase.Clear();
         if (!pair) lastWord = new(result.Text, " ", result.Layout == Alphabet.Other ? focus.Alphabet : result.Layout);
+        olderContext = savedContext;
         contextWord = TextRules.ContextWord(result.Text);
+        endedWithSpace = true;
         if (!ChangeLayout(focus, result.Layout)) ReportLayoutFailure();
+        NotifyReplaced();
+        return true;
+    }
+
+    public bool ApplyChoice(string chosen)
+    {
+        if (pendingChoice is not { } word || chosen.Length == 0 || chosen.Length > 64) return false;
+        pendingChoice = null;
+        if (!Win32.Replace(word.Length + 1, chosen + " ", false)) return false;
+        lastEdit = new(word, chosen, " ", Alphabet.Other, Alphabet.Other);
+        lastWord = new(chosen, " ", lastWord?.Layout ?? Alphabet.Other);
+        contextWord = TextRules.ContextWord(chosen);
+        NotifyReplaced();
         return true;
     }
 
@@ -356,6 +426,49 @@ internal sealed class InputService : IDisposable
         {
             Status?.Invoke(action == ActionId.Undo ? "Текст у курсора изменился. Отмена пропущена." :
                 "Это поле не предоставляет безопасный доступ к выделению.");
+            return;
+        }
+
+        if (action == ActionId.Keep)
+        {
+            string? keptWord = null;
+            if (lastEdit is { } edit && selection.Text.Length == 0)
+            {
+                string undoSuffix = edit.After + edit.Tail;
+                if (Win32.Replace(StringInfo.ParseCombiningCharacters(undoSuffix).Length, edit.Before + edit.Tail, false))
+                {
+                    keptWord = edit.Before.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                    ClearText();
+                }
+            }
+            else if (selection.Text.Length > 0) keptWord = selection.Text.Trim();
+            else if (token.Length > 0) keptWord = token.ToString();
+            else if (lastWord is { } typed) keptWord = typed.Text;
+            if (!string.IsNullOrWhiteSpace(keptWord))
+            {
+                string kept = keptWord;
+                Post(() => KeepWord?.Invoke(kept));
+                Status?.Invoke($"«{keptWord}» больше не считается ошибкой.");
+            }
+            return;
+        }
+
+        if (action == ActionId.Convert && selection.Text.Length == 0 && phrase.Count >= 2)
+        {
+            string source = phrase.Joined;
+            Alphabet alpha = TextRules.DominantAlphabet(source);
+            string phraseReplacement = TextRules.Convert(source, alpha);
+            if (phraseReplacement != source && Win32.Replace(source.Length, phraseReplacement, false))
+            {
+                phrase.Clear();
+                token.Clear();
+                Alphabet target = TextRules.DominantAlphabet(phraseReplacement);
+                lastEdit = new(source, phraseReplacement, "", focus.Alphabet, target);
+                lastWord = new(phraseReplacement, "", target == Alphabet.Other ? focus.Alphabet : target);
+                if (ChangeLayout(focus, target)) Status?.Invoke("Раскладка фразы исправлена.");
+                else ReportLayoutFailure();
+                NotifyReplaced();
+            }
             return;
         }
 
@@ -402,6 +515,15 @@ internal sealed class InputService : IDisposable
         if (ChangeLayout(focus, targetLayout))
             Status?.Invoke(action == ActionId.Convert ? "Раскладка текста исправлена." : "Регистр текста изменён.");
         else ReportLayoutFailure();
+        NotifyReplaced();
+    }
+
+    private void Post(Action action) => window.Dispatcher.BeginInvoke(action);
+
+    private void NotifyReplaced()
+    {
+        if (!preferences.SignalReplacements) return;
+        Post(() => Replaced?.Invoke());
     }
 
     private bool ChangeLayout(WindowFocus focus, Alphabet alphabet)
@@ -441,6 +563,10 @@ internal sealed class InputService : IDisposable
         precedingLetter = null;
         lastEdit = null;
         contextWord = "";
+        olderContext = "";
+        phrase.Clear();
+        endedWithSpace = false;
+        pendingChoice = null;
         ignoreToken = false;
     }
 

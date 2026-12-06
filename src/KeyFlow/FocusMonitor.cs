@@ -81,6 +81,8 @@ internal sealed class FocusMonitor : IDisposable
     {
         if (element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty) is not false) return true;
         string windowClass = Win32.WindowClass(focus.Control);
+        if (FieldSensitivity.IsSensitive(false, null, element.Current.Name, element.Current.AutomationId, windowClass))
+            return true;
         return (windowClass.Equals("Edit", StringComparison.OrdinalIgnoreCase) ||
                 windowClass.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) &&
                 (Win32.GetWindowStyle(focus.Control) & 0x20) != 0;
