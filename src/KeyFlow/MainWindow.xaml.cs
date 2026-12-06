@@ -193,8 +193,10 @@ public partial class MainWindow : Window
         if (correction is not { } result || result.Text == original) return false;
         ReplaceDemoText(start, end - start, result.Text + " ");
         demoEdit = new(start, original + " ", result.Text + " ", focus.Alphabet, result.Layout);
-        if (focus.Process == Environment.ProcessId) Win32.SwitchLayout(focus, result.Layout);
-        SetStatus($"Исправлено «{original}» → «{result.Text}».");
+        bool switched = focus.Process != Environment.ProcessId || Win32.SwitchLayout(focus, result.Layout);
+        SetStatus(switched
+            ? $"Исправлено «{original}» → «{result.Text}»."
+            : $"Исправлено «{original}» → «{result.Text}». Раскладка не переключилась: добавьте русскую и английскую раскладки Windows.");
         return true;
     }
 
@@ -229,8 +231,9 @@ public partial class MainWindow : Window
         ReplaceDemoText(start, length + tail.Length, replacement + tail);
         Alphabet layout = action == ActionId.Convert ? TextRules.DominantAlphabet(replacement) : Alphabet.Other;
         demoEdit = new(start, word + tail, replacement + tail, focus.Alphabet, layout);
-        Win32.SwitchLayout(focus, layout);
-        SetStatus(action == ActionId.Convert ? "Раскладка текста исправлена." : "Регистр текста изменён.");
+        if (Win32.SwitchLayout(focus, layout))
+            SetStatus(action == ActionId.Convert ? "Раскладка текста исправлена." : "Регистр текста изменён.");
+        else SetStatus("Текст исправлен, но раскладка не переключилась. Добавьте русскую и английскую раскладки Windows.");
     }
 
     internal bool UndoDemo()
@@ -242,9 +245,11 @@ public partial class MainWindow : Window
         Demo.CaretIndex = caret - edit.After.Length + edit.Before.Length;
         demoEdit = null;
         var focus = Win32.Focus();
-        if (focus.Process == Environment.ProcessId && focus.Alphabet == edit.AppliedLayout)
+        bool restored = focus.Process != Environment.ProcessId || focus.Alphabet != edit.AppliedLayout ||
             Win32.SwitchLayout(focus, edit.RestoreLayout);
-        SetStatus("Последнее исправление отменено.");
+        SetStatus(restored
+            ? "Последнее исправление отменено."
+            : "Замена отменена, но раскладка не переключилась. Добавьте русскую и английскую раскладки Windows.");
         return true;
     }
 

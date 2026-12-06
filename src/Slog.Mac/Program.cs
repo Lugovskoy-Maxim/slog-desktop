@@ -19,7 +19,8 @@ internal static class Program
             return rules.Correct("ghbdtn", Alphabet.English, settings)?.Text == "привет" &&
                 rules.Correct("teaa", Alphabet.English, settings, "football")?.Text == "team" &&
                 rules.CorrectPrecedingLetter("Z", "хочу", settings) == "Я" &&
-                rules.RussianCount > 1_400_000 && rules.ContextPairCount > 500_000 ? 0 : 1;
+                rules.RussianCount > 1_400_000 && rules.ContextPairCount > 500_000 &&
+                InputChecks.Failures().Count == 0 ? 0 : 1;
         }
         using var instance = new Mutex(true, "Slog.Mac.Desktop", out bool created);
         if (!created) return 0;

@@ -286,7 +286,7 @@ internal sealed class InputService : IDisposable
         precedingLetter = null;
         if (!pair) lastWord = new(result.Text, " ", result.Layout == Alphabet.Other ? focus.Alphabet : result.Layout);
         contextWord = TextRules.ContextWord(result.Text);
-        ChangeLayout(focus, result.Layout);
+        if (!ChangeLayout(focus, result.Layout)) ReportLayoutFailure();
         return true;
     }
 
@@ -331,8 +331,10 @@ internal sealed class InputService : IDisposable
                 Win32.Replace(StringInfo.ParseCombiningCharacters(suffix).Length, edit.Before + edit.Tail, false))
             {
                 ClearText();
-                if (focus.Alphabet == edit.AppliedLayout) ChangeLayout(focus, edit.RestoreLayout);
-                Status?.Invoke("Последнее исправление отменено.");
+                bool restored = focus.Alphabet != edit.AppliedLayout || ChangeLayout(focus, edit.RestoreLayout);
+                Status?.Invoke(restored
+                    ? "Последнее исправление отменено."
+                    : "Замена отменена, но раскладка не переключилась. Добавьте русскую и английскую раскладки в параметрах Windows.");
             }
             return;
         }
@@ -342,8 +344,9 @@ internal sealed class InputService : IDisposable
             : token.Length > 0 ? new TypedWord(token.ToString(), "", focus.Alphabet) : lastWord;
         if (word is null)
         {
-            if (action == ActionId.Convert && focus.Alphabet != Alphabet.Other)
-                ChangeLayout(focus, focus.Alphabet == Alphabet.English ? Alphabet.Russian : Alphabet.English);
+            if (action == ActionId.Convert && focus.Alphabet != Alphabet.Other &&
+                !ChangeLayout(focus, focus.Alphabet == Alphabet.English ? Alphabet.Russian : Alphabet.English))
+                ReportLayoutFailure();
             return;
         }
 
@@ -362,20 +365,25 @@ internal sealed class InputService : IDisposable
         lastWord = new(replacement, word.Tail, targetLayout == Alphabet.Other ? focus.Alphabet : targetLayout);
         contextWord = word.Tail.Length > 0 ? TextRules.ContextWord(replacement) : "";
         lastFocus = focus;
-        ChangeLayout(focus, targetLayout);
-        Status?.Invoke(action == ActionId.Convert ? "Раскладка текста исправлена." : "Регистр текста изменён.");
+        if (ChangeLayout(focus, targetLayout))
+            Status?.Invoke(action == ActionId.Convert ? "Раскладка текста исправлена." : "Регистр текста изменён.");
+        else ReportLayoutFailure();
     }
 
-    private void ChangeLayout(WindowFocus focus, Alphabet alphabet)
+    private bool ChangeLayout(WindowFocus focus, Alphabet alphabet)
     {
         var previous = lastFocus;
-        Win32.SwitchLayout(focus, alphabet);
+        bool switched = Win32.SwitchLayout(focus, alphabet);
         window.Dispatcher.BeginInvoke(() =>
         {
             var now = Win32.Focus();
             if (now.SameControl(previous) && lastFocus == previous) lastFocus = now;
         }, DispatcherPriority.Background);
+        return switched;
     }
+
+    private void ReportLayoutFailure() =>
+        Status?.Invoke("Раскладка не переключилась. Добавьте русскую и английскую раскладки в параметрах Windows.");
 
     private void Reset()
     {

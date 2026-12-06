@@ -113,6 +113,9 @@ internal static class Win32
     [DllImport("user32.dll")]
     internal static extern bool PostMessageW(nint window, uint message, nint wparam, nint lparam);
 
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyW(uint code, uint mapType);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(nint window, StringBuilder name, int capacity);
 
@@ -171,32 +174,42 @@ internal static class Win32
         return ToUnicodeEx(key.Key, key.Scan, state, text, text.Capacity, 4, layout) == 1 ? text[0] : '\0';
     }
 
-    internal static void SwitchLayout(WindowFocus focus, Alphabet target)
+    internal static bool SwitchLayout(WindowFocus focus, Alphabet target)
     {
-        if (target == Alphabet.Other || focus.Alphabet == target) return;
-        var layouts = new nint[GetKeyboardLayoutList(0, [])];
-        int length = GetKeyboardLayoutList(layouts.Length, layouts);
-        for (int i = 0; i < length; i++)
-        {
-            if ((focus with { Layout = layouts[i] }).Alphabet != target) continue;
-            PostMessageW(focus.Control, 0x50, 0, layouts[i]);
-            return;
-        }
+        if (target == Alphabet.Other || focus.Alphabet == target) return true;
+        int language = target == Alphabet.English ? 0x09 : 0x19;
+        int count = GetKeyboardLayoutList(0, []);
+        if (count <= 0) return false;
+        var layouts = new nint[count];
+        count = GetKeyboardLayoutList(layouts.Length, layouts);
+        if (count <= 0) return false;
+        if (count < layouts.Length) Array.Resize(ref layouts, count);
+        int index = LayoutSwitch.ChooseLanguage(layouts, language);
+        if (index < 0) return false;
+        bool posted = false;
+        foreach (nint window in LayoutSwitch.Targets(focus.Foreground, focus.Control))
+            posted |= PostMessageW(window, 0x50, 0, layouts[index]);
+        return posted;
     }
 
     internal static bool Replace(int deleteCount, string text, bool space)
     {
-        var input = new List<Input>();
-        for (int i = 0; i < deleteCount; i++) AddKey(input, 0x08, 0, 0, Marker);
-        foreach (char ch in text)
+        var planned = ReplacementKeys.Plan(deleteCount, text, space, static key => (ushort)MapVirtualKeyW(key, 0));
+        if (planned.Count == 0) return false;
+        var input = new Input[planned.Count];
+        for (int index = 0; index < planned.Count; index++)
         {
-            if (ch == '\r') continue;
-            if (ch == '\n') AddKey(input, 0x0D, 0, 0, Marker);
-            else if (ch == '\t') AddKey(input, 0x09, 0, 0, Marker);
-            else AddKey(input, 0, ch, 4, Marker);
+            var key = planned[index];
+            input[index] = new Input
+            {
+                Type = 1,
+                Data = new InputData
+                {
+                    Keyboard = new KeyboardInput { Key = key.Key, Scan = key.Scan, Flags = key.Flags, Extra = Marker }
+                }
+            };
         }
-        if (space) AddKey(input, 0x20, 0, 0, Marker);
-        return Send(input);
+        return SendInput((uint)input.Length, input, Marshal.SizeOf<Input>()) == input.Length;
     }
 
     internal static bool InjectTestKeys(params ushort[] keys)
