@@ -39,6 +39,8 @@ internal sealed class InputService : IDisposable
     private ActionId? pending;
     private long pendingUntil;
     private bool disposed;
+    private bool licensed = true;
+    private bool hookFaultReported;
 
     public event Action<string>? Status;
     public event Action? ToggleRequested;
@@ -55,18 +57,10 @@ internal sealed class InputService : IDisposable
         timer.Stop();
         keyboardHandler = Keyboard;
         mouseHandler = Mouse;
-        var module = Win32.GetModuleHandle(null);
-        keyboard = Win32.SetWindowsHookExW(Win32.KeyboardHook, keyboardHandler, module, 0);
-        mouse = Win32.SetWindowsHookExW(Win32.MouseHook, mouseHandler, module, 0);
-        if (keyboard != 0 && mouse == 0)
-        {
-            Win32.UnhookWindowsHookEx(keyboard);
-            keyboard = 0;
-        }
     }
 
-    public string? HookWarning => keyboard == 0 || mouse == 0 ?
-        "Windows не разрешила отслеживание ввода. Автоисправление недоступно." : null;
+    public string? HookWarning => !licensed || keyboard != 0 && mouse != 0 ? null :
+        "Windows не разрешила отслеживание ввода. Автоисправление недоступно.";
 
     public bool IsExcluded(string process) => exclusions.Contains(process);
 
@@ -80,7 +74,39 @@ internal sealed class InputService : IDisposable
         exclusions.Clear();
         foreach (var value in TextRules.Lines(settings.Exclusions))
             exclusions.Add(value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? value[..^4] : value);
+        licensed = LicenseGate.Evaluate(settings, DateTime.UtcNow).AllowsInput;
+        if (licensed) EnsureHooks();
+        else ReleaseHooks();
         return RegisterShortcuts();
+    }
+
+    private void EnsureHooks()
+    {
+        if (keyboard != 0 && mouse != 0) return;
+        ReleaseHooks();
+        try
+        {
+            var module = Win32.GetModuleHandle(null);
+            keyboard = Win32.SetWindowsHookExW(Win32.KeyboardHook, keyboardHandler, module, 0);
+            mouse = Win32.SetWindowsHookExW(Win32.MouseHook, mouseHandler, module, 0);
+            if (keyboard != 0 && mouse == 0)
+            {
+                Win32.UnhookWindowsHookEx(keyboard);
+                keyboard = 0;
+            }
+        }
+        catch (Exception)
+        {
+            ReleaseHooks();
+        }
+    }
+
+    private void ReleaseHooks()
+    {
+        if (keyboard != 0) Win32.UnhookWindowsHookEx(keyboard);
+        if (mouse != 0) Win32.UnhookWindowsHookEx(mouse);
+        keyboard = 0;
+        mouse = 0;
     }
 
     public void BeginShortcutCapture()
@@ -127,7 +153,7 @@ internal sealed class InputService : IDisposable
             handled = true;
             return 0;
         }
-        if (!preferences.Enabled) return 0;
+        if (!preferences.Enabled || !licensed) return 0;
         pending = action;
         pendingUntil = Environment.TickCount64 + 1100;
         timer.Start();
@@ -137,7 +163,7 @@ internal sealed class InputService : IDisposable
 
     private nint Keyboard(int code, nint message, nint data)
     {
-        if (code >= 0 && preferences.Enabled && pauseShortcutCapture == 0)
+        if (code >= 0 && preferences.Enabled && licensed && pauseShortcutCapture == 0)
         {
             try
             {
@@ -148,9 +174,10 @@ internal sealed class InputService : IDisposable
                     else if (KeyDown(key)) return 1;
                 }
             }
-            catch
+            catch (Exception)
             {
-                Reset();
+                try { Reset(); } catch (Exception) { }
+                ReportHookFault();
             }
         }
         return Win32.CallNextHookEx(keyboard, code, message, data);
@@ -158,10 +185,17 @@ internal sealed class InputService : IDisposable
 
     private nint Mouse(int code, nint message, nint data)
     {
-        if (code >= 0 && message.ToInt32() is 0x201 or 0x204 or 0x207 or 0x20B)
+        try
         {
-            monitor.Invalidate();
-            Reset();
+            if (code >= 0 && message.ToInt32() is 0x201 or 0x204 or 0x207 or 0x20B)
+            {
+                monitor.Invalidate();
+                Reset();
+            }
+        }
+        catch (Exception)
+        {
+            ReportHookFault();
         }
         return Win32.CallNextHookEx(mouse, code, message, data);
     }
@@ -385,6 +419,13 @@ internal sealed class InputService : IDisposable
     private void ReportLayoutFailure() =>
         Status?.Invoke("Раскладка не переключилась. Добавьте русскую и английскую раскладки в параметрах Windows.");
 
+    private void ReportHookFault()
+    {
+        if (hookFaultReported) return;
+        hookFaultReported = true;
+        Status?.Invoke("Исправление пропущено из-за ошибки ввода. Слог продолжает работать.");
+    }
+
     private void Reset()
     {
         generation++;
@@ -413,8 +454,7 @@ internal sealed class InputService : IDisposable
         if (disposed) return;
         disposed = true;
         timer.Stop();
-        if (keyboard != 0) Win32.UnhookWindowsHookEx(keyboard);
-        if (mouse != 0) Win32.UnhookWindowsHookEx(mouse);
+        ReleaseHooks();
         foreach (var id in registered.Keys) Win32.UnregisterHotKey(window.Handle, (int)id + 1);
         window.Dispose();
         monitor.Dispose();

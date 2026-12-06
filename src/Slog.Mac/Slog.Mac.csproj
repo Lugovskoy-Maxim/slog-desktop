@@ -15,6 +15,7 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.12" />
     <Compile Include="../KeyFlow/TextRules.cs;../KeyFlow/WordLexicon.cs;../KeyFlow/ContextModel.cs;../KeyFlow/Preferences.cs" />
     <Compile Include="../KeyFlow/MacInputSources.cs;../KeyFlow/PlatformInput.cs;../KeyFlow/InputChecks.cs" />
+    <Compile Include="../KeyFlow/LicenseGate.cs;../KeyFlow/LicenseSecret.cs" />
     <Compile Include="../KeyFlow/GitHubUpdates.cs;../KeyFlow/UpdateSession.cs" />
     <EmbeddedResource Include="../KeyFlow/Data/*.gz;../KeyFlow/Data/ru-typos.tsv" LogicalName="KeyFlow.Data.%(Filename)%(Extension)" />
     <AvaloniaResource Include="Assets/*.png" />

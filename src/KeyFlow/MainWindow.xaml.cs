@@ -48,7 +48,7 @@ public partial class MainWindow : Window
     {
         this.rules = rules;
         this.storage = storage;
-        settings = storage.Load();
+        settings = LicenseGate.StartTrialIfNeeded(storage, storage.Load());
         InitializeComponent();
 
         input = new InputService(rules, settings, testInput);
@@ -98,18 +98,20 @@ public partial class MainWindow : Window
         string? hotkeys = input.Configure(settings);
         RefreshOptions();
         UpdateLayoutBadge();
-        SetStatus(storage.Warning ?? input.HookWarning ?? hotkeys ?? $"Смена раскладки — {settings.Shortcuts[ActionId.Convert]}.");
+        SetStatus(StartupStatus(hotkeys));
+        ShowLicense();
     }
 
     private void Navigate(object sender, RoutedEventArgs e)
     {
         string? page = (sender as RadioButton)?.Tag as string;
         SelectPage(page);
+        if (page == nameof(License)) ShowLicense();
     }
 
     private void SelectPage(string? page)
     {
-        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, Updates })
+        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, License, Updates })
             panel.Visibility = panel.Name == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -404,7 +406,7 @@ public partial class MainWindow : Window
             settings = updated;
             string? hotkeys = input.Configure(updated);
             RefreshOptions();
-            SetStatus(input.HookWarning ?? hotkeys ?? message);
+            SetStatus(input.HookWarning ?? LicenseGate.Evaluate(settings, DateTime.UtcNow).BlockMessage ?? hotkeys ?? message);
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -471,6 +473,36 @@ public partial class MainWindow : Window
 
     private void UpdateTrayText() =>
         tray.Text = $"Слог · {layoutLabel} · Отмена {settings.Shortcuts[ActionId.Undo]}";
+
+    private string StartupStatus(string? hotkeys)
+    {
+        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
+        if (storage.Warning is { } warning) return warning;
+        if (access.BlockMessage is { } blocked) return blocked;
+        if (input.HookWarning is { } hook) return hook;
+        if (hotkeys is not null) return hotkeys;
+        string shortcut = $"Смена раскладки — {settings.Shortcuts[ActionId.Convert]}.";
+        return access.Title == "Пробный период" ? access.Detail + " " + shortcut : shortcut;
+    }
+
+    private void ActivateLicense(object sender, RoutedEventArgs e)
+    {
+        string key = LicenseKeyBox.Text.Trim();
+        if (!LicenseKeys.TryRead(key, DateTime.UtcNow, out string detail))
+        {
+            SetStatus("Ключ не подошёл. Проверьте строку. Ключи разработки выпускает tools/IssueLicense.cs.");
+            return;
+        }
+        if (Save(settings with { LicenseKey = key }, detail)) ShowLicense();
+    }
+
+    private void ShowLicense()
+    {
+        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
+        LicenseTitle.Text = access.Title;
+        LicenseDetail.Text = access.Detail;
+        if (LicenseKeyBox.Text.Length == 0) LicenseKeyBox.Text = settings.LicenseKey;
+    }
 
     private void SetStatus(string message) => StatusText.Text = message;
 

@@ -29,6 +29,9 @@ internal sealed class MacInput : IDisposable
     private CompletedWord? precedingLetter;
     private ActionId? pending;
     private string lastStatus = "";
+    private bool inputAllowed = true;
+    private bool started;
+    private bool hookFaultReported;
 
     public event Action? Pause;
     public event Action<ActionId>? LocalShortcut;
@@ -64,8 +67,8 @@ internal sealed class MacInput : IDisposable
 
     public void Start()
     {
-        Connect();
-        reconnect.Start();
+        started = true;
+        ApplyLicense();
     }
 
     public void RequestPermissions()
@@ -74,7 +77,7 @@ internal sealed class MacInput : IDisposable
         if (!MacNative.AXIsProcessTrusted())
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { UseShellExecute = true });
-        Connect();
+        if (inputAllowed) Connect();
     }
 
     public void Configure(Preferences updated)
@@ -85,6 +88,23 @@ internal sealed class MacInput : IDisposable
         excluded.Clear();
         foreach (var name in TextRules.Lines(updated.Exclusions))
             excluded.Add(name.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name);
+        if (started) ApplyLicense();
+        else inputAllowed = LicenseGate.Evaluate(settings, DateTime.UtcNow).AllowsInput;
+    }
+
+    private void ApplyLicense()
+    {
+        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
+        inputAllowed = access.AllowsInput;
+        if (!inputAllowed)
+        {
+            Disconnect();
+            reconnect.Stop();
+            Status(access.BlockMessage ?? "Введите лицензионный ключ в разделе «Лицензия».");
+            return;
+        }
+        Connect();
+        if (!reconnect.IsEnabled) reconnect.Start();
     }
 
     public void SwitchLayout(Alphabet target) => SwitchAndRefresh(target);
@@ -136,7 +156,7 @@ internal sealed class MacInput : IDisposable
                 if (tap != 0) MacNative.CGEventTapEnable(tap, true);
                 return input;
             }
-            if (input == 0 || Capturing || MacNative.IsOwnEvent(input)) return input;
+            if (input == 0 || !inputAllowed || Capturing || MacNative.IsOwnEvent(input)) return input;
             if (type is MacNative.LeftDown or MacNative.RightDown or MacNative.OtherDown)
             {
                 ClearText();
@@ -195,7 +215,15 @@ internal sealed class MacInput : IDisposable
                 AppendUndo(character);
             }
         }
-        catch { ClearText(); }
+        catch (Exception)
+        {
+            try { ClearText(); } catch (Exception) { }
+            if (!hookFaultReported)
+            {
+                hookFaultReported = true;
+                Connection?.Invoke("Исправление пропущено из-за ошибки ввода. Слог продолжает работу.");
+            }
+        }
         finally { callbackProxy = 0; }
         return input;
     }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -12,6 +13,24 @@ internal static class InputChecks
         {
             if (!ok) failed.Add(name);
         }
+
+        var now = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
+        string perpetual = LicenseKeys.Issue("perpetual");
+        string dated = LicenseKeys.Issue("2026-12-31");
+        Check("a perpetual development key is accepted", LicenseKeys.TryRead(perpetual, now, out string perpetualDetail) && perpetualDetail.Contains("не ограничен", StringComparison.Ordinal));
+        Check("a dated development key is accepted through its day", LicenseKeys.TryRead(dated, now, out _));
+        Check("a dated key is refused after its day", !LicenseKeys.TryRead(dated, now.AddDays(40), out _));
+        string tampered = perpetual[..^1] + (perpetual[^1] == 'a' ? "b" : "a");
+        Check("a changed license key is refused", !LicenseKeys.TryRead(tampered, now, out _));
+        Check("an empty license key is refused", !LicenseKeys.TryRead("  ", now, out _));
+        var trial = new Preferences { TrialStartedUtc = now.AddDays(-1) };
+        var trialStatus = LicenseGate.Evaluate(trial, now);
+        Check("an open trial allows the input hook", trialStatus.AllowsInput && trialStatus.BlockMessage is null);
+        var expired = new Preferences { TrialStartedUtc = now.AddDays(-LicenseKeys.TrialDays) };
+        var expiredStatus = LicenseGate.Evaluate(expired, now);
+        Check("a finished trial blocks the input hook", !expiredStatus.AllowsInput && expiredStatus.BlockMessage is not null);
+        var licensed = new Preferences { LicenseKey = perpetual, TrialStartedUtc = now.AddDays(-40) };
+        Check("a valid key allows input after the trial", LicenseGate.Evaluate(licensed, now).AllowsInput);
 
         var tahoe = new MacInputSource[]
         {

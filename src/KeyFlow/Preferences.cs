@@ -20,6 +20,8 @@ internal sealed record Preferences
     public string Words { get; set; } = "";
     public string Replacements { get; set; } = "(c) = ©\n(r) = ®\n<< = «\n>> = »\n-- = —";
     public string Exclusions { get; set; } = "";
+    public string LicenseKey { get; set; } = "";
+    public DateTime? TrialStartedUtc { get; set; }
     public Dictionary<ActionId, Shortcut> Shortcuts { get; set; } = DefaultShortcuts();
 
     public static Dictionary<ActionId, Shortcut> DefaultShortcuts() => new()
@@ -59,6 +61,7 @@ internal sealed class SettingsStore(string directory)
                 Enum.GetValues<ActionId>().Any(id => !value.Shortcuts.TryGetValue(id, out var key) || !key.Valid) ||
                 value.Shortcuts.Values.Distinct().Count() != value.Shortcuts.Count)
                 throw new InvalidDataException();
+            value.LicenseKey ??= "";
             return value;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)

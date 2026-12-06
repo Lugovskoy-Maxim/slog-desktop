@@ -200,6 +200,7 @@
                     <RadioButton Style="{StaticResource Nav}" Content="Автозамены" Tag="Replacements" Click="Navigate" GroupName="Main" />
                     <RadioButton Style="{StaticResource Nav}" Content="Горячие клавиши" Tag="Shortcuts" Click="Navigate" GroupName="Main" />
                     <RadioButton Style="{StaticResource Nav}" Content="Исключения" Tag="Exclusions" Click="Navigate" GroupName="Main" />
+                    <RadioButton Style="{StaticResource Nav}" Content="Лицензия" Tag="License" Click="Navigate" GroupName="Main" />
                     <RadioButton x:Name="UpdateNav" Style="{StaticResource Nav}" Content="Обновления" Tag="Updates" Click="Navigate" GroupName="Main" />
                 </StackPanel>
             </DockPanel>
@@ -317,6 +318,23 @@
                                     <Button Content="Выбрать EXE" Click="PickProgram" Margin="0,0,8,0" />
                                     <Button Content="Сохранить" Style="{StaticResource Primary}" Click="SaveExclusions" />
                                 </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="License" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource Title}" Text="Лицензия" />
+                        <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18"
+                                   Text="Первые 14 дней Слог исправляет ввод без ключа. Ключ проверяется на этом компьютере и никуда не отправляется." />
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock x:Name="LicenseTitle" Style="{StaticResource Section}" Text="Пробный период" />
+                                <TextBlock x:Name="LicenseDetail" Style="{StaticResource Caption}" Margin="0,0,0,12" />
+                                <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,8" Text="Лицензионный ключ" />
+                                <TextBox x:Name="LicenseKeyBox" AutomationProperties.Name="Лицензионный ключ" MinHeight="44" AcceptsReturn="False" />
+                                <Button Content="Активировать" Style="{StaticResource Primary}" Click="ActivateLicense" HorizontalAlignment="Left" Margin="0,14,0,0" />
+                                <TextBlock Style="{StaticResource Caption}" Margin="0,14,0,0"
+                                           Text="Ключи разработки подписывает секрет в LicenseSecret.cs. Перед продажей замените его и выпускайте новые ключи. Платёжный сервис не подключён." />
                             </StackPanel>
                         </Border>
                     </StackPanel>

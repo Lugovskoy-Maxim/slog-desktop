@@ -33,7 +33,8 @@ for (int index = 0; index < commands; index++)
     if (command == 0x1D) hasSignature = reader.ReadUInt32() > 0 && reader.ReadUInt32() > 0;
     reader.BaseStream.Position = start + bytes;
 }
-if (!hasSignature) throw new InvalidDataException("The apphost is missing its ad-hoc Mach-O signature.");
+if (!hasSignature)
+    throw new InvalidDataException("The apphost is missing its ad-hoc Mach-O signature. On a Mac run `codesign --sign - --force <publish>/Slog` and pack again. A publish from Linux does not sign the apphost.");
 
 using (var zip = new ZipArchive(File.Create(args[3]), ZipArchiveMode.Create))
 {
