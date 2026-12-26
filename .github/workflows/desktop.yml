@@ -3,6 +3,26 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  real-editors:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build src/KeyFlow -c Debug
+      - name: Test corrections in Notepad and a local Chrome textarea
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($case in 'notepad','chrome') {
+            $process = Start-Process src/KeyFlow/bin/Debug/net10.0-windows/Slog.exe -ArgumentList "--verify-$case","$case.txt" -Wait -PassThru
+            $lines = Get-Content "$case.txt"
+            $lines
+            if ($process.ExitCode -or $lines -match '^FAIL' -or @($lines -match '^PASS').Count -ne 3) { $failed += $case }
+          }
+          if ($failed.Count) { throw "Editor checks failed: $failed" }
   verify:
     strategy:
       fail-fast: false
@@ -41,7 +61,7 @@ jobs:
         run: |
           dotnet build src/KeyFlow -c Debug
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($case in 'words','demo','notepad') {
+          foreach ($case in 'words','demo') {
             $process = Start-Process src/KeyFlow/bin/Debug/net10.0-windows/Slog.exe -ArgumentList "--verify-$case","$case.txt" -Wait -PassThru
             Get-Content "$case.txt"
             if ($process.ExitCode) { exit $process.ExitCode }
