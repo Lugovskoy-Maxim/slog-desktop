@@ -21,6 +21,9 @@ internal static class CorrectionChecks
             failures.Add("dictionary import counts or draft preservation");
         if (SettingsImport.MergeWords(import.Text, import.Text).Added != 0)
             failures.Add("dictionary reimport duplicates");
+        var saved = SettingsImport.MergeWords("", "Can’t can't Слог\tслог");
+        if (saved != new SettingsImport.WordImport("Can’t" + Environment.NewLine + "Слог", 2, 2, 0))
+            failures.Add("dictionary save must preserve first spelling");
         var large = new Preferences
         {
             Words = string.Join('\n', Enumerable.Range(0, 10000).Select(i =>
@@ -28,6 +31,22 @@ internal static class CorrectionChecks
                 "\r\nСлог\tслог\u00a0пример",
             Replacements = "test = first"
         };
+        var folder = Directory.CreateTempSubdirectory("slog-test-");
+        try
+        {
+            var store = new SettingsStore(folder.FullName);
+            store.Save(large with { Replacements = library });
+            var loaded = store.Load();
+            if (loaded.Words != large.Words || loaded.Replacements != library || store.Warning != null)
+                failures.Add("large settings round trip");
+            store.Save(large);
+            if (store.Load().Replacements != large.Replacements || store.Warning != null)
+                failures.Add("replacing large settings file");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
         rules.Configure(large);
         if (rules.PersonalCount != 10002) failures.Add("large dictionary whitespace or duplicates");
         long before = GC.GetAllocatedBytesForCurrentThread();

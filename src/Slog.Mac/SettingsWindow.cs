@@ -491,10 +491,11 @@ internal sealed class SettingsWindow : Window
 
     private void SaveWords()
     {
-        string[] values = (words.Text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (values.Any(word => TextRules.GetAlphabet(word) == Alphabet.Other || word.Length > 60))
+        var result = SettingsImport.MergeWords("", words.Text ?? "");
+        if (result.Invalid > 0)
         { status.Text = "Введите русские или английские слова длиной до 60 символов."; return; }
-        Save(settings with { Words = string.Join('\n', values.Distinct(StringComparer.OrdinalIgnoreCase)) }, "Словарь сохранён.");
+        if (Save(settings with { Words = result.Text }, $"Сохранено слов — {result.Added:N0}. Удалено повторов — {result.Duplicates:N0}."))
+            words.Text = result.Text;
     }
 
     private async Task ExportWords()

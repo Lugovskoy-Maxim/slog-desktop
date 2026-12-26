@@ -358,14 +358,14 @@ public partial class MainWindow : Window
 
     private void SaveWords(object sender, RoutedEventArgs e)
     {
-        string[] words = MyWords.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (words.Any(word => word.Length > 60 || TextRules.GetAlphabet(word) == Alphabet.Other))
+        var result = SettingsImport.MergeWords("", MyWords.Text);
+        if (result.Invalid > 0)
         {
             SetStatus("Словарь принимает русские и английские слова длиной до 60 символов.");
             return;
         }
-        string text = string.Join(Environment.NewLine, words.Distinct(StringComparer.OrdinalIgnoreCase));
-        if (Save(settings with { Words = text }, "Пользовательский словарь сохранён.")) MyWords.Text = text;
+        if (Save(settings with { Words = result.Text }, $"Сохранено слов — {result.Added:N0}. Удалено повторов — {result.Duplicates:N0}."))
+            MyWords.Text = result.Text;
     }
 
     private async void ExportWords(object sender, RoutedEventArgs e)
