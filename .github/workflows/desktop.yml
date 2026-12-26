@@ -12,6 +12,13 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: dotnet build src/KeyFlow -c Debug
+      - name: Enable the Russian keyboard on this disposable runner
+        shell: powershell
+        run: |
+          $languages = New-WinUserLanguageList 'en-US'
+          $languages.Add('ru-RU')
+          Set-WinUserLanguageList -LanguageList $languages -Force
+          Get-WinUserLanguageList
       - name: Test corrections in Notepad and a local Chrome textarea
         shell: pwsh
         run: |
@@ -20,7 +27,7 @@ jobs:
             $process = Start-Process src/KeyFlow/bin/Debug/net10.0-windows/Slog.exe -ArgumentList "--verify-$case","$case.txt" -Wait -PassThru
             $lines = Get-Content "$case.txt"
             $lines
-            if ($process.ExitCode -or $lines -match '^FAIL' -or @($lines -match '^PASS').Count -ne 3) { $failed += $case }
+            if ($process.ExitCode -or $lines -match '^FAIL' -or @($lines -match '^PASS').Count -ne 5) { $failed += $case }
           }
           if ($failed.Count) { throw "Editor checks failed: $failed" }
   verify:
@@ -83,7 +90,12 @@ jobs:
           if ((Test-Path $exe) -or (Test-Path $legacy)) { throw 'Expected a clean runner' }
 
           function Invoke-Setup([string]$Action, [string]$Package) {
-            $process = Start-Process msiexec.exe -ArgumentList $Action,$Package,'/qn','/norestart','/L*v','dist\setup.log' -Wait -PassThru
+            Write-Host "Running msiexec $Action $Package"
+            $process = Start-Process msiexec.exe -ArgumentList $Action,$Package,'/qn','/norestart','/L*v','dist\setup.log' -PassThru -WindowStyle Hidden
+            if (!$process.WaitForExit(90000)) {
+              Get-Content dist/setup.log -Tail 60
+              throw "MSI timeout: $Action $Package"
+            }
             if ($process.ExitCode) {
               Get-Content dist/setup.log -Tail 100
               throw "MSI returned $($process.ExitCode)"

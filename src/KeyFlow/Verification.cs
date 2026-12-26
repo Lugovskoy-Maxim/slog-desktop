@@ -44,13 +44,20 @@ internal sealed class Verification(TextRules rules)
         {
             for (int i = 0; i < 100 && Win32.Focus().Process != editor.Id; i++) await Task.Delay(100);
             await Task.Delay(browser ? 3000 : 800);
+            if (Win32.Focus().Process == editor.Id && Win32.Focus().Alphabet != Alphabet.English)
+            {
+                Win32.SwitchLayout(Win32.Focus(), Alphabet.English);
+                await Task.Delay(600);
+            }
             var focus = Win32.Focus();
             if (editor.HasExited || focus.Process != editor.Id || focus.Alphabet != Alphabet.English)
                 throw new InvalidOperationException($"{name} requires foreground and English input. PID {focus.Process}/{editor.Id}, layout {focus.Alphabet}");
             if (browser && !await Task.Run(() => AutomationElement.FocusedElement.Current.Name == "Slog test"))
                 throw new InvalidOperationException("Chrome textarea is not focused");
             string expected = "";
-            foreach (var (typed, result) in new[] { ("recieve", "receive"), ("black", "black"), ("teaa", "tea") })
+            foreach (var (typed, result) in new[] {
+                ("recieve", "receive"), ("black", "black"), ("teaa", "tea"),
+                ("ghbdtn", "привет"), ("hfcrklfrf", "раскладка") })
             {
                 foreach (char ch in typed + " ")
                 {
@@ -67,7 +74,10 @@ internal sealed class Verification(TextRules rules)
                     if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value)) return ((ValuePattern)value).Current.Value;
                     return ((TextPattern)element.GetCurrentPattern(TextPattern.Pattern)).DocumentRange.GetText(-1).TrimEnd('\r', '\n');
                 });
-                Check($"{name} {typed}: expected [{expected}], got [{actual}]", actual == expected);
+                var layout = Win32.Focus().Alphabet;
+                var expectedLayout = result is "привет" or "раскладка" ? Alphabet.Russian : Alphabet.English;
+                Check($"{name} {typed}: expected [{expected}], got [{actual}], layout {layout}",
+                    actual == expected && layout == expectedLayout);
             }
         }
         catch (Exception ex) { Check(ex.ToString(), false); }
