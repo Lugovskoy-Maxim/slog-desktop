@@ -18,6 +18,53 @@ internal sealed class Verification(TextRules rules)
     private readonly List<string> report = [];
     private bool passed = true;
 
+    public async Task<int> VerifyNotepad(string path)
+    {
+        var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "Slog-test", Guid.NewGuid().ToString("N")));
+        store.Save(new Preferences { SignalReplacements = false, ShowCaretBadge = false });
+        var window = new MainWindow(rules, store, testInput: true);
+        window.Show();
+        using var editor = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"))
+            { UseShellExecute = false })!;
+        try
+        {
+            for (int i = 0; i < 100 && Win32.Focus().Process != editor.Id; i++) await Task.Delay(100);
+            await Task.Delay(800);
+            var focus = Win32.Focus();
+            if (editor.HasExited || focus.Process != editor.Id || focus.Alphabet != Alphabet.English)
+                throw new InvalidOperationException($"Notepad requires foreground and English input. PID {focus.Process}/{editor.Id}, layout {focus.Alphabet}");
+            string expected = "";
+            foreach (var (typed, result) in new[] { ("recieve", "receive"), ("black", "black"), ("teaa", "tea") })
+            {
+                foreach (char ch in typed + " ")
+                {
+                    if (!focus.SameControl(Win32.Focus()) || !Win32.InjectTestKeys([.. Tap(char.ToUpperInvariant(ch))]))
+                        throw new InvalidOperationException("Notepad lost focus or input failed");
+                    await Task.Delay(75);
+                }
+                expected += result + " ";
+                await Task.Delay(650);
+                string actual = await Task.Run(() =>
+                {
+                    var element = AutomationElement.FocusedElement;
+                    if (element.Current.ProcessId != editor.Id) throw new InvalidOperationException("Unexpected foreground");
+                    if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var value)) return ((ValuePattern)value).Current.Value;
+                    return ((TextPattern)element.GetCurrentPattern(TextPattern.Pattern)).DocumentRange.GetText(-1).TrimEnd('\r', '\n');
+                });
+                Check($"Notepad {typed}: expected [{expected}], got [{actual}]", actual == expected);
+            }
+        }
+        catch (Exception ex) { Check(ex.ToString(), false); }
+        finally
+        {
+            if (!editor.HasExited) editor.Kill();
+            File.WriteAllLines(path, report);
+            window.AllowClose();
+            window.Close();
+        }
+        return passed ? 0 : 1;
+    }
+
     public int RunDictionaries(string path)
     {
         CheckDictionaries(new Preferences { AutoTypos = true });

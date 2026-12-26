@@ -23,6 +23,11 @@ public partial class App : Application
         try
         {
 #if DEBUG
+            if (e.Args is ["--verify-notepad", var reportFile] && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+            {
+                Shutdown(await new Verification(new TextRules()).VerifyNotepad(reportFile));
+                return;
+            }
             if (e.Args is ["--verify-updater", var updaterReport])
             {
                 Shutdown(await UpdateVerification.VerifyAsync(updaterReport));

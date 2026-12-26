@@ -41,7 +41,7 @@ jobs:
         run: |
           dotnet build src/KeyFlow -c Debug
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($case in 'words','demo') {
+          foreach ($case in 'words','demo','notepad') {
             $process = Start-Process src/KeyFlow/bin/Debug/net10.0-windows/Slog.exe -ArgumentList "--verify-$case","$case.txt" -Wait -PassThru
             Get-Content "$case.txt"
             if ($process.ExitCode) { exit $process.ExitCode }
