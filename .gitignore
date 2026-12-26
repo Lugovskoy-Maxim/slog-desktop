@@ -2,3 +2,4 @@
 **/obj/
 dist/
 /investigation/
+__pycache__/

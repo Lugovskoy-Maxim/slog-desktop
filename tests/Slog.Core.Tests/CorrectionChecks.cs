@@ -127,5 +127,38 @@ internal static class CorrectionChecks
             }
         }
         Console.WriteLine($"{language}: verified {count:N0} dictionary entries");
+        using var extra = typeof(WordLexicon).Assembly.GetManifestResourceStream($"KeyFlow.Data.{language}.extra.gz")!;
+        using var decoder = new System.IO.Compression.GZipStream(extra, System.IO.Compression.CompressionMode.Decompress);
+        using var data = new BinaryReader(decoder);
+        int expected = data.ReadInt32(), root = data.ReadInt32();
+        uint[] cells = new uint[data.ReadInt32()];
+        for (int i = 0; i < cells.Length; i++) cells[i] = data.ReadUInt32();
+        var buffer = new byte[192];
+        int visited = 0;
+        Walk(root, 0);
+        if (visited != expected || lexicon.Count != count + visited)
+            failures.Add($"{language} extra dictionary count mismatch");
+        Console.WriteLine($"{language}: verified {visited:N0} additional forms");
+
+        void Walk(int node, int depth)
+        {
+            if ((cells[node] & 1) != 0)
+            {
+                string word = System.Text.Encoding.UTF8.GetString(buffer, 0, depth);
+                if (!lexicon.IsProtected(word) || lexicon.HasForm(word) || lexicon.Correction(word) != null)
+                    throw new InvalidDataException($"Invalid supplemental entry: {word}");
+                visited++;
+            }
+            int previous = -1;
+            for (int i = 1; i <= cells[node] >> 1; i++)
+            {
+                uint edge = cells[node + i];
+                int label = (int)(edge >> 24), child = (int)(edge & 0xFFFFFF);
+                if (child >= node || label <= previous) throw new InvalidDataException("Invalid dictionary edge");
+                previous = label;
+                buffer[depth] = (byte)label;
+                Walk(child, depth + 1);
+            }
+        }
     }
 }

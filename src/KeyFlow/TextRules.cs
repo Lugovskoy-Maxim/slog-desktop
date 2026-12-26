@@ -147,6 +147,7 @@ internal sealed partial class TextRules
                 (word.All(char.IsLower) || (char.IsUpper(word[0]) && word.Skip(1).All(char.IsLower)));
             if (canFixTypo && originalWords.Correction(normalized) is { } direct)
                 return (MatchCase(word, direct) + suffix, Alphabet.Other);
+            if (sameAlphabet && originalWords.IsProtected(normalized)) return null;
 
             if (preferences.AutoLayout)
             {
@@ -255,7 +256,7 @@ internal sealed partial class TextRules
         string stem = word.TrimEnd('.', ',', '!', '?', ';', ':');
         if (stem.Length == word.Length || GetAlphabet(stem) != source) return false;
         string key = Normalize(stem);
-        return personal.Contains(key) || IsVerified(words, key, source) || words.Frequency(key) >= 30;
+        return personal.Contains(key) || IsVerified(words, key, source) || words.IsProtected(key) || words.Frequency(key) >= 30;
     }
 
     private static bool ShouldSwitch(string candidate, Alphabet target, WordLexicon words, int sourceFrequency)
@@ -311,19 +312,25 @@ internal sealed partial class TextRules
     {
         var model = language == Alphabet.English ? enContext : ruContext;
         var candidates = new Dictionary<string, (long Score, int Support)>(StringComparer.Ordinal);
+        ulong leftKey = ContextModel.LeftKey(previous);
         VisitEdits(word, language, AddCandidate);
-        var best = candidates.Where(candidate => candidate.Value.Score > 0)
-            .OrderByDescending(candidate => candidate.Value.Score).Take(2).ToArray();
-        var known = best.Length > 0 && best[0].Value.Score == long.MaxValue;
-        if (!known && previous.Length != 0)
+        string? best = null, contextual = null;
+        long top = 0, second = 0;
+        int supportTop = 0, supportSecond = 0;
+        foreach (var (candidate, rank) in candidates)
         {
-            var contextual = candidates.OrderByDescending(candidate => candidate.Value.Support).Take(2).ToArray();
-            if (contextual.Length > 0 && contextual[0].Value.Support >= 8 &&
-                (contextual.Length == 1 || contextual[0].Value.Support >= 4 * contextual[1].Value.Support))
-                return contextual[0].Key;
+            if (rank.Score > top) { second = top; top = rank.Score; best = candidate; }
+            else second = Math.Max(second, rank.Score);
+            if (rank.Support > supportTop)
+            {
+                supportSecond = supportTop;
+                supportTop = rank.Support;
+                contextual = candidate;
+            }
+            else supportSecond = Math.Max(supportSecond, rank.Support);
         }
-        return word.Length >= 5 && best.Length > 0 &&
-            (best.Length == 1 || best[0].Value.Score / 8 >= best[1].Value.Score) ? best[0].Key : null;
+        if (top != long.MaxValue && supportTop >= 8 && supportTop >= 4L * supportSecond) return contextual;
+        return word.Length >= 5 && top / 8 >= second ? best : null;
 
         void AddCandidate(ReadOnlySpan<char> value, int weight)
         {
@@ -333,7 +340,7 @@ internal sealed partial class TextRules
                 return;
             }
             int count = words.Frequency(value);
-            int support = previous.Length != 0 ? model.Support(previous, value) : 0;
+            int support = previous.Length != 0 ? model.Support(leftKey, value) : 0;
             if (count < 450 && support < 3) return;
             string candidate = value.ToString();
             if (!IsVerified(words, candidate, language)) return;

@@ -153,7 +153,7 @@ internal sealed partial class TextRules
             string stem = token.TrimEnd('.', ',', '!', '?', ';', ':');
             if (stem.Length == 0 || GetAlphabet(stem) != source) return null;
             string key = Normalize(stem);
-            if (personal.Contains(key) || names.Contains(key) || IsVerified(sourceWords, key, source) ||
+            if (personal.Contains(key) || names.Contains(key) || IsVerified(sourceWords, key, source) || sourceWords.IsProtected(key) ||
                 sourceWords.Frequency(key) >= 30)
                 return null;
             string converted = Convert(stem, source);
@@ -191,7 +191,7 @@ internal sealed partial class TextRules
         string normalized = Normalize(token);
         if (personal.Contains(normalized) || names.Contains(normalized)) return null;
         WordLexicon lexicon = Words(source);
-        if (IsVerified(lexicon, normalized, source) || lexicon.Correction(normalized) is not null) return null;
+        if (IsVerified(lexicon, normalized, source) || lexicon.IsProtected(normalized) || lexicon.Correction(normalized) is not null) return null;
         (string? first, string? second) = CloseEdits(normalized, source, lexicon);
         if (first is null || second is null) return null;
         return (MatchCase(token, first), MatchCase(token, second));

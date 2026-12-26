@@ -16,11 +16,26 @@ internal sealed class WordLexicon
     private readonly Dictionary<string, int> frequencies = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> corrections = new(StringComparer.Ordinal);
 
-    public int Count => offsets.Length - 1;
+    private readonly uint[] extra;
+    private readonly int root;
+    public int ExtraCount { get; }
+    public int Count => offsets.Length - 1 + ExtraCount;
     public int CorrectionCount => corrections.Count;
 
     public WordLexicon(string language)
     {
+        using (var reader = new BinaryReader(Open($"{language}.extra.gz")))
+        {
+            ExtraCount = reader.ReadInt32();
+            root = reader.ReadInt32();
+            int length = reader.ReadInt32();
+            if (length is <= 0 or >= 1 << 24 || (uint)root >= length || ExtraCount <= 0)
+                throw new InvalidDataException("Повреждён дополнительный словарь.");
+            extra = new uint[length];
+            reader.BaseStream.ReadExactly(System.Runtime.InteropServices.MemoryMarshal.AsBytes(extra.AsSpan()));
+            if (!BitConverter.IsLittleEndian)
+                for (int i = 0; i < length; i++) extra[i] = BinaryPrimitives.ReverseEndianness(extra[i]);
+        }
         using (var reader = new BinaryReader(Open($"{language}.words.gz")))
         {
             int count = reader.ReadInt32();
@@ -97,6 +112,31 @@ internal sealed class WordLexicon
             else upper = index - 1;
         }
         return false;
+    }
+
+    // Supplemental words protect an exact spelling. They must not be used as
+    // generated corrections or as evidence for automatic layout switching.
+    public bool IsProtected(string word)
+    {
+        if (word.Length is < 5 or > 48) return false;
+        Span<byte> bytes = stackalloc byte[Encoding.UTF8.GetMaxByteCount(word.Length)];
+        int size = Encoding.UTF8.GetBytes(word, bytes);
+        int node = root;
+        foreach (byte value in bytes[..size])
+        {
+            int lo = node + 1, hi = node + (int)(extra[node] >> 1);
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) >> 1;
+                uint edge = extra[mid];
+                uint label = edge >> 24;
+                if (label == value) { node = (int)(edge & 0xFFFFFF); break; }
+                if (label < value) lo = mid + 1;
+                else hi = mid - 1;
+            }
+            if (lo > hi) return false;
+        }
+        return (extra[node] & 1) != 0;
     }
 
     private static Stream Open(string filename)
