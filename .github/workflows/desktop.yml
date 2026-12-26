@@ -73,9 +73,16 @@ jobs:
             if ((Get-FileHash $exe).Hash -ne (Get-FileHash dist/check/Slog.exe).Hash) { throw 'Installed EXE mismatch' }
             $command = Get-ItemPropertyValue $runKey Slog
             if ($command -ne ('"' + $exe + '" --background')) { throw "Wrong autostart target $command" }
-            $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Слог.lnk'
-            if (!(Test-Path $shortcut) -or (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath -ne $exe) {
-              throw 'Invalid Start menu shortcut'
+            $programs = [Environment]::GetFolderPath('Programs')
+            $shortcut = Join-Path $programs 'Слог.lnk'
+            $shell = New-Object -ComObject WScript.Shell
+            $target = if (Test-Path -LiteralPath $shortcut) { $shell.CreateShortcut($shortcut).TargetPath }
+            if ($target -ne $exe) {
+              Get-ChildItem -LiteralPath $programs -Filter '*.lnk' | ForEach-Object {
+                Write-Host "$($_.Name) -> $($shell.CreateShortcut($_.FullName).TargetPath)"
+              }
+              Select-String -Path dist/setup.log -Pattern 'ShortcutCreate|ProgramMenuFolder|Shortcut:|CreateShortcuts'
+              throw "Expected $shortcut -> $exe, found '$target'"
             }
             if (Test-Path $legacy) { throw 'Legacy executable left behind' }
             Invoke-Setup /x dist\check.msi
