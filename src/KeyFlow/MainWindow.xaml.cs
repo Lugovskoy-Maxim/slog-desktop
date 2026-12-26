@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private Icon? badge;
     private string layoutLabel = "";
     private bool? appliedDark;
+    private long nextThemeCheck;
     private Preferences settings;
     private DemoEdit? demoEdit;
     private bool exiting;
@@ -60,7 +61,7 @@ public partial class MainWindow : Window
         input.Status += SetStatus;
         input.ToggleRequested += ToggleEnabled;
         input.Replaced += SignalReplacement;
-        input.ChoiceRequested += OfferChoice;
+        input.ChoiceRequested += (word, first, second) => Dispatcher.BeginInvoke(() => OfferChoice(word, first, second));
         input.KeepWord += RememberWord;
         input.LocalShortcut = ApplyDemoShortcut;
         Demo.PreviewKeyDown += DemoKeyDown;
@@ -100,7 +101,9 @@ public partial class MainWindow : Window
             updateTimer.Interval = TimeSpan.FromHours(6);
             if (settings.AutoCheckUpdates) await update.CheckAsync(automatic: true);
         };
+#if !SLOG_STORE
         if (!testInput) updateTimer.Start();
+#endif
         InstalledVersion.Text = $"Установленная версия {GitHubUpdates.CurrentVersion}";
         RefreshUpdate();
 
@@ -139,6 +142,23 @@ public partial class MainWindow : Window
         SelectPage(nameof(Updates));
     }
 
+#if SLOG_STORE
+    private void CheckForUpdate(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("ms-windows-store://downloadsandupdates") { UseShellExecute = true })?.Dispose(); }
+        catch (Win32Exception) { SetStatus("Откройте раздел обновлений в Microsoft Store."); }
+    }
+
+    private void ApplyUpdate(object sender, RoutedEventArgs e) => CheckForUpdate(sender, e);
+    private void OpenGitHubRelease(object sender, RoutedEventArgs e) => CheckForUpdate(sender, e);
+
+    private void RefreshUpdate()
+    {
+        UpdateMessage.Text = "Эту версию Слога обновляет Microsoft Store.";
+        UpdateInfo.Visibility = AutoCheckUpdates.Visibility = InstallUpdate.Visibility = GitHubRelease.Visibility = Visibility.Collapsed;
+        CheckUpdate.Content = "Открыть Microsoft Store";
+    }
+#else
     private async void CheckForUpdate(object sender, RoutedEventArgs e) => await update.CheckAsync(automatic: false);
 
     private async void ApplyUpdate(object sender, RoutedEventArgs e) => await update.DownloadAsync((path, version) =>
@@ -161,6 +181,8 @@ public partial class MainWindow : Window
         InstallUpdate.IsEnabled = !update.Busy;
         InstallUpdate.Visibility = update.Release?.Package is null ? Visibility.Collapsed : Visibility.Visible;
     }
+
+#endif
 
     private void Toggle(object sender, RoutedEventArgs e) => ToggleEnabled();
 
@@ -224,8 +246,9 @@ public partial class MainWindow : Window
         }
         if (correction is null && rules.LowConfidenceChoice(word, alphabet, settings, context) is { } choice)
         {
-            OfferChoice(word, choice.First, choice.Second);
-            return false;
+            ReplaceDemoText(start, end - start, word + " ");
+            OfferChoice(word, choice.First, choice.Second, start);
+            return true;
         }
         if (correction is not { } result || result.Text == original) return false;
         ReplaceDemoText(start, end - start, result.Text + " ");
@@ -345,7 +368,22 @@ public partial class MainWindow : Window
         if (Save(settings with { Words = text }, "Пользовательский словарь сохранён.")) MyWords.Text = text;
     }
 
-    private void ImportWords(object sender, RoutedEventArgs e)
+    private async void ExportWords(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog { Title = "Экспорт словаря", FileName = "Slog.txt", Filter = "Текстовые файлы (*.txt)|*.txt" };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            await File.WriteAllTextAsync(dialog.FileName, MyWords.Text);
+            SetStatus("Содержимое редактора сохранено в TXT.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            SetStatus("Не удалось записать файл словаря.");
+        }
+    }
+
+    private async void ImportWords(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Title = "Импорт слов из TXT", Filter = "Текстовые файлы (*.txt)|*.txt" };
         if (dialog.ShowDialog(this) != true) return;
@@ -356,13 +394,16 @@ public partial class MainWindow : Window
                 SetStatus("Размер файла словаря превышает 4 МБ.");
                 return;
             }
-            string[] words = File.ReadAllText(dialog.FileName)
-                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var valid = words.Where(word => word.Length <= 60 && TextRules.GetAlphabet(word) != Alphabet.Other);
-            string[] merged = MyWords.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-                .Concat(valid).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            MyWords.Text = string.Join(Environment.NewLine, merged);
-            SetStatus("Слова добавлены в редактор. Нажмите «Сохранить», чтобы применить словарь.");
+            string text = await File.ReadAllTextAsync(dialog.FileName);
+            string draft = MyWords.Text;
+            var merged = await System.Threading.Tasks.Task.Run(() => SettingsImport.MergeWords(draft, text));
+            if ((MyWords.Text) != draft)
+            {
+                SetStatus("Словарь изменён. Повторите импорт.");
+                return;
+            }
+            if (merged.Added > 0) MyWords.Text = merged.Text;
+            SetStatus(merged.Summary);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -372,10 +413,11 @@ public partial class MainWindow : Window
 
     private void SaveRules(object sender, RoutedEventArgs e)
     {
-        foreach (string line in TextRules.Lines(ReplacementEditor.Text))
+        if (TextRules.FirstInvalidRule(ReplacementEditor.Text) is { } error)
         {
-            if (TextRules.TryReadRule(line, out _, out _)) continue;
-            SetStatus("Проверьте формат правил: короткий ключ без пробелов, знак = и текст замены.");
+            SetStatus($"Ошибка в строке {error.Number}. Используйте формат «ключ = текст» без пробелов в ключе.");
+            ReplacementEditor.Focus();
+            ReplacementEditor.Select(error.Start, error.Length);
             return;
         }
         Save(settings with { Replacements = ReplacementEditor.Text }, "Правила сохранены.");
@@ -470,8 +512,12 @@ public partial class MainWindow : Window
 
     private void RefreshOptions()
     {
-        RunState.Text = settings.Enabled ? "Слог активен" : "Слог на паузе";
-        RunDescription.Text = settings.Enabled ? "Исправления в поддерживаемых текстовых полях включены." : "Возобновите, чтобы снова применять исправления.";
+        string? blocked = input.HookWarning ?? LicenseGate.Evaluate(settings, DateTime.UtcNow).BlockMessage;
+        bool active = settings.Enabled && blocked is null;
+        RunState.Text = !settings.Enabled ? "Слог на паузе" : active ? "Слог активен" : "Ввод недоступен";
+        RunIndicator.Fill = active ? System.Windows.Media.Brushes.SeaGreen : System.Windows.Media.Brushes.DarkOrange;
+        RunDescription.Text = !settings.Enabled ? "Возобновите, чтобы снова применять исправления." :
+            blocked ?? "Исправления в поддерживаемых текстовых полях включены.";
         ToggleButton.Content = settings.Enabled ? "Приостановить" : "Возобновить";
         pauseItem.Text = (string)ToggleButton.Content;
         UndoHint.Text = $"Отмена замены — {settings.Shortcuts[ActionId.Undo]}";
@@ -517,7 +563,11 @@ public partial class MainWindow : Window
 
     private void UpdateLayoutBadge()
     {
-        ApplyTheme();
+        if (Environment.TickCount64 >= nextThemeCheck)
+        {
+            ApplyTheme();
+            nextThemeCheck = Environment.TickCount64 + 3000;
+        }
         string language = LayoutBadge.Label(Win32.ForegroundLayout());
         MoveCaretBadge(language);
         if (language == layoutLabel) return;
@@ -586,6 +636,7 @@ public partial class MainWindow : Window
         ApplyTheme();
         if (settings.CompactMode)
         {
+            MenuWidth.Width = new GridLength(0);
             Navigation.Visibility = Visibility.Collapsed;
             Pages.Visibility = Visibility.Collapsed;
             MinWidth = 360;
@@ -596,6 +647,7 @@ public partial class MainWindow : Window
         }
         else if (Navigation.Visibility != Visibility.Visible)
         {
+            MenuWidth.Width = new GridLength(236);
             Navigation.Visibility = Visibility.Visible;
             Pages.Visibility = Visibility.Visible;
             MinWidth = 840;
@@ -629,7 +681,8 @@ public partial class MainWindow : Window
         SetBrush("Ink", dark ? "#F2F2F7" : "#1C1C1E");
         SetBrush("Stroke", dark ? "#3A3A3C" : "#E5E5EA");
         SetBrush("NavOn", dark ? "#1A3A52" : "#E7F3FF");
-        SetBrush("Muted", "#8E8E93");
+        SetBrush("LinkInk", dark ? "#85C7FF" : "#1264BA");
+        SetBrush("Muted", dark ? "#BBC6D6" : "#59677B");
     }
 
     private void SetBrush(string key, string hex)
@@ -671,20 +724,64 @@ public partial class MainWindow : Window
         catch (InvalidOperationException) { }
     }
 
-    private void OfferChoice(string original, string first, string second)
+    private Window? choiceDialog;
+
+    private void OfferChoice(string original, string first, string second, int? demoStart = null)
     {
+        if (demoStart is null && input?.HasChoice(original) != true) return;
+        choiceDialog?.Close();
         var dialog = new Window
         {
-            Title = "Два варианта", Owner = this, Width = 420, SizeToContent = SizeToContent.Height,
+            Title = "Два варианта", ShowActivated = false, Width = 420, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterScreen, Topmost = true, ShowInTaskbar = false
         };
+        // Keep the editor focused while the user clicks a suggestion (WM_MOUSEACTIVATE).
+        dialog.SourceInitialized += (_, _) =>
+        {
+            if (PresentationSource.FromVisual(dialog) is System.Windows.Interop.HwndSource source)
+                source.AddHook(KeepEditorActive);
+        };
+        static nint KeepEditorActive(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+        {
+            if (message != 0x0021) return 0;
+            handled = true;
+            return 3; // MA_NOACTIVATE
+        }
         var panel = new StackPanel { Margin = new Thickness(20) };
         panel.Children.Add(new TextBlock { Text = $"«{original}» можно заменить так:", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        var left = new Button { Content = first, Margin = new Thickness(0, 0, 8, 0) };
-        var right = new Button { Content = second };
-        left.Click += (_, _) => { if (input.ApplyChoice(first)) dialog.Close(); };
-        right.Click += (_, _) => { if (input.ApplyChoice(second)) dialog.Close(); };
+        var row = new StackPanel();
+        var left = new Button { Content = first, Focusable = false, Margin = new Thickness(0, 12, 0, 6), Padding = new Thickness(10) };
+        var right = new Button { Content = second, Focusable = false, Padding = new Thickness(10) };
+        choiceDialog = dialog;
+        bool selecting = false;
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        timeout.Tick += (_, _) => dialog.Close();
+        dialog.Closed += (_, _) =>
+        {
+            timeout.Stop();
+            if (!selecting && demoStart is null && input?.HasChoice(original) == true) input.CancelChoice();
+            choiceDialog = null;
+        };
+        timeout.Start();
+        left.Click += async (_, _) => await Choose(first);
+        right.Click += async (_, _) => await Choose(second);
+
+        async System.Threading.Tasks.Task Choose(string chosen)
+        {
+            selecting = true;
+            dialog.Close();
+            if (demoStart is int start)
+            {
+                string expected = original + " ";
+                if (!settings.Enabled || DemoExcluded || Demo.SelectionLength != 0 ||
+                    Demo.CaretIndex != start + expected.Length || !Demo.Text.AsSpan(start).StartsWith(expected)) return;
+                ReplaceDemoText(start, expected.Length, chosen + " ");
+                demoEdit = new(start, expected, chosen + " ", Alphabet.Other, Alphabet.Other);
+                Demo.Focus();
+            }
+            else if (!await input.ApplyChoiceAsync(original, chosen))
+                SetStatus("Текст или поле ввода изменились. Замена пропущена.");
+        }
         row.Children.Add(left);
         row.Children.Add(right);
         panel.Children.Add(row);
@@ -700,15 +797,15 @@ public partial class MainWindow : Window
             SetStatus("Это слово нельзя добавить в исключения.");
             return;
         }
-        var words = settings.Words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
-        if (words.Any(item => item.Equals(token, StringComparison.OrdinalIgnoreCase)))
+        var saved = SettingsImport.MergeWords(settings.Words, token);
+        if (saved.Added == 0)
         {
             SetStatus($"«{token}» уже в списке «Мои слова».");
             return;
         }
-        words.Add(token);
-        string text = string.Join(Environment.NewLine, words);
-        if (Save(settings with { Words = text }, $"«{token}» больше не считается ошибкой.")) MyWords.Text = text;
+        string draft = MyWords.Text;
+        string updated = draft == settings.Words ? saved.Text : SettingsImport.MergeWords(draft, token).Text;
+        if (Save(settings with { Words = saved.Text }, $"«{token}» больше не считается ошибкой.")) MyWords.Text = updated;
     }
 
     private void ImportLists(object sender, RoutedEventArgs e)
@@ -767,6 +864,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        choiceDialog?.Close();
         layoutTimer.Stop();
         updateTimer.Stop();
         update.Dispose();

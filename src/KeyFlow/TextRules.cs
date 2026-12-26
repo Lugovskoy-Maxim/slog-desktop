@@ -19,6 +19,8 @@ internal sealed partial class TextRules
     private readonly ContextModel ruContext = new("ru");
     private readonly HashSet<string> personal = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> expansions = new(StringComparer.Ordinal);
+    private string? configuredWords;
+    private string? configuredReplacements;
 
     public int EnglishCount => en.Count;
     public int RussianCount => ru.Count;
@@ -29,17 +31,52 @@ internal sealed partial class TextRules
 
     public void Configure(Preferences preferences)
     {
-        personal.Clear();
-        foreach (var word in preferences.Words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            if (word.Length <= 60 && GetAlphabet(word) != Alphabet.Other) personal.Add(Normalize(word));
+        if (configuredWords != preferences.Words)
+        {
+            personal.Clear();
+            ReadOnlySpan<char> words = preferences.Words;
+            foreach (Range range in words.SplitAny(ReadOnlySpan<char>.Empty))
+            {
+                if (words[range].Length is 0 or > 60) continue;
+                string word = words[range].ToString();
+                if (GetAlphabet(word) != Alphabet.Other) personal.Add(Normalize(word));
+            }
+            configuredWords = preferences.Words;
+        }
+        if (configuredReplacements == preferences.Replacements) return;
         expansions.Clear();
         foreach (var line in Lines(preferences.Replacements))
             if (TryReadRule(line, out string trigger, out string value))
                 expansions[trigger] = value;
+        configuredReplacements = preferences.Replacements;
     }
 
-    public static IEnumerable<string> Lines(string text) =>
-        text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    public static IEnumerable<string> Lines(string text)
+    {
+        using var reader = new System.IO.StringReader(text);
+        while (reader.ReadLine() is { } raw)
+        {
+            string line = raw.Trim();
+            if (line.Length > 0) yield return line;
+        }
+    }
+
+    public static (int Number, int Start, int Length)? FirstInvalidRule(string text)
+    {
+        using var reader = new System.IO.StringReader(text);
+        int number = 0;
+        int start = 0;
+        while (reader.ReadLine() is { } raw)
+        {
+            number++;
+            string line = raw.Trim();
+            if (line.Length > 0 && !TryReadRule(line, out _, out _)) return (number, start, raw.Length);
+            start += raw.Length;
+            if (start < text.Length && text[start] == '\r') start++;
+            if (start < text.Length && text[start] == '\n') start++;
+        }
+        return null;
+    }
 
     public static bool TryReadRule(string line, out string trigger, out string value)
     {
@@ -232,21 +269,49 @@ internal sealed partial class TextRules
             (verified && (frequency >= 8 || candidate.Length >= 5));
     }
 
-    private string? Suggest(string word, Alphabet language, WordLexicon words, string previous)
+    private static void VisitEdits(string word, Alphabet language, Action<ReadOnlySpan<char>, int> visit,
+        bool sameLengthOnly = false)
     {
         string letters = language == Alphabet.English ? "abcdefghijklmnopqrstuvwxyz" : "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
-        var model = language == Alphabet.English ? enContext : ruContext;
-        var candidates = new Dictionary<string, (long Score, int Support)>(StringComparer.Ordinal);
+        // All callers limit the input to 32 characters. The visitor must consume the span immediately.
+        Span<char> buffer = stackalloc char[word.Length + 1];
         for (int i = 0; i <= word.Length; i++)
         {
-            foreach (char ch in letters) AddCandidate(word.Insert(i, ch.ToString()), 2);
-            if (i == word.Length) break;
-            AddCandidate(word.Remove(i, 1), 2);
+            word.AsSpan(0, i).CopyTo(buffer);
+            if (!sameLengthOnly)
+            {
+                word.AsSpan(i).CopyTo(buffer[(i + 1)..]);
+                foreach (char ch in letters)
+                {
+                    buffer[i] = ch;
+                    visit(buffer, 2);
+                }
+                if (i == word.Length) break;
+                word.AsSpan(i + 1).CopyTo(buffer[i..]);
+                visit(buffer[..(word.Length - 1)], 2);
+            }
+            else if (i == word.Length) break;
+            word.AsSpan(i + 1).CopyTo(buffer[(i + 1)..]);
             foreach (char ch in letters)
-                if (ch != word[i]) AddCandidate(word[..i] + ch + word[(i + 1)..], 1);
-            if (i + 1 < word.Length)
-                AddCandidate(word[..i] + word[i + 1] + word[i] + word[(i + 2)..], 3);
+            {
+                if (ch == word[i]) continue;
+                buffer[i] = ch;
+                visit(buffer[..word.Length], 1);
+            }
+            if (i + 1 < word.Length && word[i] != word[i + 1])
+            {
+                buffer[i] = word[i + 1];
+                buffer[i + 1] = word[i];
+                visit(buffer[..word.Length], 3);
+            }
         }
+    }
+
+    private string? Suggest(string word, Alphabet language, WordLexicon words, string previous)
+    {
+        var model = language == Alphabet.English ? enContext : ruContext;
+        var candidates = new Dictionary<string, (long Score, int Support)>(StringComparer.Ordinal);
+        VisitEdits(word, language, AddCandidate);
         var best = candidates.Where(candidate => candidate.Value.Score > 0)
             .OrderByDescending(candidate => candidate.Value.Score).Take(2).ToArray();
         var known = best.Length > 0 && best[0].Value.Score == long.MaxValue;
@@ -260,17 +325,18 @@ internal sealed partial class TextRules
         return word.Length >= 5 && best.Length > 0 &&
             (best.Length == 1 || best[0].Value.Score / 8 >= best[1].Value.Score) ? best[0].Key : null;
 
-        void AddCandidate(string candidate, int weight)
+        void AddCandidate(ReadOnlySpan<char> value, int weight)
         {
-            if (candidate == word) return;
-            if (personal.Contains(candidate))
+            if (personal.Count != 0 && personal.GetAlternateLookup<ReadOnlySpan<char>>().Contains(value))
             {
-                candidates[candidate] = (long.MaxValue, 0);
+                candidates[value.ToString()] = (long.MaxValue, 0);
                 return;
             }
-            int count = words.Frequency(candidate);
-            int support = previous.Length != 0 ? model.Support(previous, candidate) : 0;
-            if ((count < 450 && support < 3) || !IsVerified(words, candidate, language)) return;
+            int count = words.Frequency(value);
+            int support = previous.Length != 0 ? model.Support(previous, value) : 0;
+            if (count < 450 && support < 3) return;
+            string candidate = value.ToString();
+            if (!IsVerified(words, candidate, language)) return;
             long score = count >= 450 ? (long)weight * count : 0;
             candidates[candidate] = (Math.Max(candidates.GetValueOrDefault(candidate).Score, score), support);
         }

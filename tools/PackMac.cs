@@ -43,7 +43,7 @@ foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDire
 {
     string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
     var entry = zip.CreateEntryFromFile(file, bundle + "MacOS/" + relative, CompressionLevel.Optimal);
-    entry.ExternalAttributes = (relative == "Slog" || file.EndsWith(".dylib", StringComparison.Ordinal) ? 0x81ED : 0x81A4) << 16;
+    entry.ExternalAttributes = (relative is "Slog" or "createdump" || file.EndsWith(".dylib", StringComparison.Ordinal) ? 0x81ED : 0x81A4) << 16;
 }
 
 var licenses = Directory.EnumerateFiles(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[2]))!, "licenses"));

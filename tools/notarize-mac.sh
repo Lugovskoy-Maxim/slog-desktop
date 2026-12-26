@@ -41,11 +41,24 @@ if ! command -v codesign >/dev/null || ! xcrun --find notarytool >/dev/null 2>&1
   exit 2
 fi
 
-codesign --force --deep --options runtime --timestamp \
+case "$(lipo -archs "$APP/Contents/MacOS/Slog")" in
+  arm64) platform=AppleSilicon ;;
+  x86_64) platform=Intel ;;
+  *) echo "Unsupported app architecture" >&2; exit 2 ;;
+esac
+output="$(dirname "$APP")/Slog-macOS-$platform.zip"
+if [[ -e "$output" ]]; then
+  echo "Move the existing archive before signing: $output" >&2
+  exit 2
+fi
+while IFS= read -r -d '' library; do
+  codesign --force --options runtime --timestamp --sign "$APPLE_SIGN_IDENTITY" "$library"
+done < <(find "$APP/Contents/MacOS" -type f \( -name '*.dylib' -o -name createdump \) -print0)
+codesign --force --options runtime --timestamp \
   --entitlements "$ENTITLEMENTS" \
   --sign "$APPLE_SIGN_IDENTITY" \
   "$APP"
-codesign --verify --strict --verbose=2 "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -55,4 +68,6 @@ xcrun notarytool submit "$WORKDIR/Slog-notarize.zip" \
   --wait
 xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
-echo "Signed and notarized: $APP"
+spctl --assess --type execute --verbose "$APP"
+ditto -c -k --keepParent "$APP" "$output"
+shasum -a 256 "$output"

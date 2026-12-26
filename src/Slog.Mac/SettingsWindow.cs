@@ -15,8 +15,8 @@ namespace Slog.Mac;
 internal sealed class SettingsWindow : Window
 {
     private static IBrush Canvas = Brush.Parse("#F2F2F7"), Sidebar = Brush.Parse("#FFFFFF"),
-        Ink = Brush.Parse("#1C1C1E"), Muted = Brush.Parse("#8E8E93"), BorderTone = Brush.Parse("#E5E5EA"),
-        Light = Brush.Parse("#E7F3FF"), Accent = Brush.Parse("#3390EC"), Field = Brush.Parse("#F2F2F7");
+        Ink = Brush.Parse("#1C1C1E"), Muted = Brush.Parse("#59677B"), BorderTone = Brush.Parse("#E5E5EA"),
+        Light = Brush.Parse("#E7F3FF"), Accent = Brush.Parse("#1264BA"), Field = Brush.Parse("#F2F2F7");
     private static readonly (ActionId Id, string Title)[] Actions =
     [
         (ActionId.Convert, "Исправить раскладку"), (ActionId.ChangeCase, "Изменить регистр"),
@@ -46,7 +46,9 @@ internal sealed class SettingsWindow : Window
         Topmost = true, Background = Brushes.Transparent, Focusable = false
     };
     private readonly TextBlock caretLabel = new() { Foreground = Brushes.White, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-    private Border? menuBorder;
+    private Border? menuBorder, footerBorder;
+    private Grid? rootGrid;
+    private TextBlock? brandLabel, languagesLabel;
     private ScrollViewer? pageScroll;
     private bool compactApplied;
     private bool? appliedDark;
@@ -110,7 +112,6 @@ internal sealed class SettingsWindow : Window
             updateTimer.Interval = TimeSpan.FromHours(6);
             if (settings.AutoCheckUpdates) await update.CheckAsync(automatic: true);
         };
-        Opened += (_, _) => updateTimer.Start();
 
         if (OperatingSystem.IsMacOS())
         {
@@ -118,10 +119,9 @@ internal sealed class SettingsWindow : Window
             input.Pause += Toggle;
             input.LocalShortcut += DemoShortcut;
             input.Replaced += SignalReplacement;
-            input.ChoiceRequested += OfferChoice;
+            input.ChoiceRequested += (word, first, second) => Dispatcher.UIThread.Post(() => OfferChoice(word, first, second));
             input.KeepWord += RememberWord;
             input.Connection += message => { connected = message; status.Text = message; if (section == 0) ShowSection(0); };
-            Opened += (_, _) => input.Start();
         }
 
         layoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
@@ -133,7 +133,6 @@ internal sealed class SettingsWindow : Window
                 using var stream = AssetLoader.Open(new Uri($"avares://Slog/Assets/layout-{name}.png"));
                 layoutIcons[layout] = new WindowIcon(stream);
             }
-            Opened += (_, _) => { UpdateLayoutBadge(); layoutTimer.Start(); };
         }
 
         ConfigureLayout();
@@ -166,7 +165,21 @@ internal sealed class SettingsWindow : Window
         ApplyChrome();
         if (!settings.WizardCompleted) ShowSection(0);
         Closing += (_, args) => { if (!quitting) { args.Cancel = true; Hide(); caretBadge.Hide(); } };
-        Closed += (_, _) => { layoutTimer.Stop(); updateTimer.Stop(); update.Dispose(); input?.Dispose(); tray.Dispose(); };
+        Closed += (_, _) => { choiceDialog?.Close(); layoutTimer.Stop(); updateTimer.Stop(); update.Dispose(); input?.Dispose(); tray.Dispose(); };
+    }
+
+    public void StartDesktop(bool background)
+    {
+        input?.Start();
+        updateTimer.Start();
+        if (input is not null)
+        {
+            UpdateLayoutBadge();
+            layoutTimer.Start();
+        }
+        // Never hide the permissions or onboarding instructions on a broken first run.
+        if (!(background || settings.StartHiddenOnMac) || !settings.WizardCompleted ||
+            input?.Connected != true || store.Warning != null) OpenWindow();
     }
 
     private void ConfigureLayout()
@@ -176,6 +189,7 @@ internal sealed class SettingsWindow : Window
         var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(8, 0, 0, 26) };
         brand.Children.Add(logo);
         var brandTitle = Label("Слог", 22, Ink, bold: true);
+        brandLabel = brandTitle;
         brandTitle.VerticalAlignment = VerticalAlignment.Center;
         brand.Children.Add(brandTitle);
         var rail = new DockPanel { LastChildFill = false };
@@ -184,6 +198,7 @@ internal sealed class SettingsWindow : Window
         DockPanel.SetDock(nav, Dock.Top);
         rail.Children.Add(nav);
         var languages = Label("Русский  ·  English", 13, Muted);
+        languagesLabel = languages;
         languages.Margin = new Thickness(12, 0, 0, 4);
         DockPanel.SetDock(languages, Dock.Bottom);
         rail.Children.Add(languages);
@@ -207,9 +222,11 @@ internal sealed class SettingsWindow : Window
         layout.Children.Add(scroll);
         var footer = new Border
         {
-            Padding = new Thickness(32, 10), Background = Brushes.White, Child = status,
+            Padding = new Thickness(32, 10), Background = Sidebar, Child = status,
             BorderBrush = BorderTone, BorderThickness = new Thickness(0, 1, 0, 0)
         };
+        rootGrid = layout;
+        footerBorder = footer;
         Grid.SetColumn(footer, 1);
         Grid.SetRow(footer, 1);
         layout.Children.Add(footer);
@@ -228,7 +245,7 @@ internal sealed class SettingsWindow : Window
             Button tab = ActionButton(labels[i], () => ShowSection(target));
             tab.HorizontalAlignment = HorizontalAlignment.Stretch;
             tab.HorizontalContentAlignment = HorizontalAlignment.Left;
-            tab.Background = i == section ? Brush.Parse("#E7F3FF") : Brushes.Transparent;
+            tab.Background = i == section ? Light : Brushes.Transparent;
             tab.Foreground = i == section ? Accent : Ink;
             tab.FontWeight = i == section ? FontWeight.SemiBold : FontWeight.Normal;
             tab.Padding = new Thickness(12, 9);
@@ -259,7 +276,11 @@ internal sealed class SettingsWindow : Window
     private StackPanel Overview()
     {
         var view = Header("Исправление ввода", "Смена раскладки и исправление опечаток в текстовых полях macOS.");
-        view.Children.Add(Card(Group(Label(settings.Enabled ? "Слог активен" : "Слог на паузе", 20, Ink, true),
+        bool active = settings.Enabled && input?.Connected == true;
+        string title = !settings.Enabled ? "Слог на паузе" : active ? "Слог активен" : "Ввод недоступен";
+        view.Children.Add(Card(Group(Row(new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
+            Background = active ? Brushes.SeaGreen : Brushes.DarkOrange, VerticalAlignment = VerticalAlignment.Center },
+            Label(title, 20, Ink, true)),
             Label(connected, 14, Muted), Label($"Отмена замены — {UndoShortcut()}", 13, Muted),
             Row(ActionButton(settings.Enabled ? "Приостановить" : "Возобновить", Toggle, true),
                 ActionButton("Разрешения macOS", () => input?.RequestPermissions()))), Light));
@@ -267,6 +288,8 @@ internal sealed class SettingsWindow : Window
             enabled => settings with { ContextualTypos = enabled });
         contextual.IsEnabled = settings.AutoTypos;
         view.Children.Add(Card(Group(Label("Автоматические действия", 18, Ink, true),
+            ToggleBox("При запуске оставлять Слог в строке меню", settings.StartHiddenOnMac,
+                enabled => settings with { StartHiddenOnMac = enabled }),
             ToggleBox("Менять раскладку после пробела", settings.AutoLayout, enabled => settings with { AutoLayout = enabled }),
             ToggleBox("Исправлять опечатки", settings.AutoTypos, enabled => settings with { AutoTypos = enabled }),
             contextual, ToggleBox("Исправлять две заглавные буквы", settings.FixShift, enabled => settings with { FixShift = enabled }),
@@ -302,7 +325,7 @@ internal sealed class SettingsWindow : Window
         view.Children.Add(Label($"Локальная модель · {rules.ContextPairCount:N0} сочетаний слов", 14, Muted));
         var import = ActionButton("Импорт TXT", () => _ = ImportWords());
         view.Children.Add(Card(Group(Label("Мои слова", 18, Ink, true), Label("Записывайте имена и термины через пробел или с новой строки.", 14, Muted),
-            words, Row(import, ActionButton("Сохранить", SaveWords, true)))));
+            words, Row(import, ActionButton("Экспорт TXT", () => _ = ExportWords()), ActionButton("Сохранить", SaveWords, true)))));
         return view;
     }
 
@@ -312,8 +335,13 @@ internal sealed class SettingsWindow : Window
         var saveRules = ActionButton("Сохранить", () =>
         {
             string text = replacements.Text ?? "";
-            if (TextRules.Lines(text).Any(line => !TextRules.TryReadRule(line, out _, out _)))
-                status.Text = "Проверьте формат правил. Используйте ключ, знак = и текст замены.";
+            if (TextRules.FirstInvalidRule(text) is { } error)
+            {
+                status.Text = $"Ошибка в строке {error.Number}. Используйте формат «ключ = текст» без пробелов в ключе.";
+                replacements.Focus();
+                replacements.SelectionStart = error.Start;
+                replacements.SelectionEnd = error.Start + error.Length;
+            }
             else Save(settings with { Replacements = text }, "Правила сохранены.");
         }, true);
         view.Children.Add(Card(Group(Label("Правила замены", 16, Ink, true), Bubble("Одно правило на строку, например (c) = ©."),
@@ -469,6 +497,28 @@ internal sealed class SettingsWindow : Window
         Save(settings with { Words = string.Join('\n', values.Distinct(StringComparer.OrdinalIgnoreCase)) }, "Словарь сохранён.");
     }
 
+    private async Task ExportWords()
+    {
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Экспорт словаря", SuggestedFileName = "Slog.txt", DefaultExtension = "txt",
+                FileTypeChoices = [new FilePickerFileType("Текстовый файл") { Patterns = ["*.txt"] }]
+            });
+            if (file == null) return;
+            await using (var stream = await file.OpenWriteAsync())
+            {
+                if (stream.CanSeek) stream.SetLength(0);
+                await using var writer = new StreamWriter(stream);
+                await writer.WriteAsync(words.Text ?? "");
+            }
+            status.Text = "Содержимое редактора сохранено в TXT.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { status.Text = "Не удалось записать файл словаря."; }
+    }
+
     private async Task ImportWords()
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -480,10 +530,15 @@ internal sealed class SettingsWindow : Window
             if (stream.CanSeek && stream.Length > 4_000_000) { status.Text = "Выберите TXT-файл до 4 МБ."; return; }
             using var reader = new StreamReader(stream);
             string text = await reader.ReadToEndAsync();
-            var added = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-                .Where(word => word.Length <= 60 && TextRules.GetAlphabet(word) != Alphabet.Other);
-            words.Text = string.Join('\n', TextRules.Lines(words.Text ?? "").Concat(added).Distinct(StringComparer.OrdinalIgnoreCase));
-            status.Text = "Слова добавлены. Нажмите «Сохранить».";
+            string draft = words.Text ?? "";
+            var merged = await System.Threading.Tasks.Task.Run(() => SettingsImport.MergeWords(draft, text));
+            if ((words.Text ?? "") != draft)
+            {
+                status.Text = "Словарь изменён. Повторите импорт.";
+                return;
+            }
+            if (merged.Added > 0) words.Text = merged.Text;
+            status.Text = merged.Summary;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { status.Text = "Файл не удалось прочитать."; }
     }
@@ -521,8 +576,9 @@ internal sealed class SettingsWindow : Window
         }
         if (result is null && rules.LowConfidenceChoice(token, TextRules.DominantAlphabet(token), settings, context) is { } choice)
         {
-            OfferChoice(token, choice.First, choice.Second);
-            return false;
+            ReplaceDemo(start, end - start, token + " ");
+            OfferChoice(token, choice.First, choice.Second, start);
+            return true;
         }
         if (result is not { } correction || correction.Text == token) return false;
         ReplaceDemo(start, end - start, correction.Text + " ");
@@ -659,21 +715,38 @@ internal sealed class SettingsWindow : Window
         Ink = Brush.Parse(dark ? "#F2F2F7" : "#1C1C1E");
         BorderTone = Brush.Parse(dark ? "#3A3A3C" : "#E5E5EA");
         Field = Brush.Parse(dark ? "#3A3A3C" : "#F2F2F7");
+        Muted = Brush.Parse(dark ? "#BBC6D6" : "#59677B");
+        Accent = Brush.Parse(dark ? "#85C7FF" : "#1264BA");
         Light = Brush.Parse(dark ? "#1A3A52" : "#E7F3FF");
         Background = Canvas;
         Foreground = Ink;
         status.Foreground = Muted;
         rulePreview.Foreground = Muted;
+        if (brandLabel != null) brandLabel.Foreground = Ink;
+        if (languagesLabel != null) languagesLabel.Foreground = Muted;
+        foreach (var border in new[] { menuBorder, footerBorder })
+            if (border != null) { border.Background = Sidebar; border.BorderBrush = BorderTone; }
+        foreach (var box in new[] { demo, words, replacements, exclusions, licenseKey })
+        {
+            box.Background = Field;
+            box.Foreground = Ink;
+            box.BorderBrush = BorderTone;
+        }
         return true;
     }
 
     private void ApplyChrome()
     {
-        if (menuBorder is null || pageScroll is null) return;
+        if (menuBorder is null || pageScroll is null || rootGrid is null || footerBorder is null) return;
+        rootGrid.ColumnDefinitions[0].Width = new GridLength(settings.CompactMode ? 0 : 236);
+        Grid.SetRow(footerBorder, settings.CompactMode ? 0 : 1);
+        Grid.SetRowSpan(footerBorder, settings.CompactMode ? 2 : 1);
         if (settings.CompactMode)
         {
             menuBorder.IsVisible = false;
             pageScroll.IsVisible = false;
+            MinWidth = 360;
+            MinHeight = 72;
             Width = 480;
             Height = 96;
             CanResize = false;
@@ -682,6 +755,8 @@ internal sealed class SettingsWindow : Window
         {
             menuBorder.IsVisible = true;
             pageScroll.IsVisible = true;
+            MinWidth = 840;
+            MinHeight = 700;
             Width = 1040;
             Height = 900;
             CanResize = true;
@@ -712,21 +787,53 @@ internal sealed class SettingsWindow : Window
         caretLabel.Foreground = Accent;
     }
 
-    private void OfferChoice(string original, string first, string second)
+    private Window? choiceDialog;
+
+    private void OfferChoice(string original, string first, string second, int? demoStart = null)
     {
+        if (demoStart is null && input?.HasChoice(original) != true) return;
+        choiceDialog?.Close();
         var dialog = new Window
         {
-            Title = "Два варианта", Width = 420, Height = 160, CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
+            Title = "Два варианта", Width = 420, SizeToContent = SizeToContent.Height, CanResize = false,
+            ShowActivated = false, Topmost = true, ShowInTaskbar = false, Background = Sidebar,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         dialog.Content = new Border
         {
             Padding = new Thickness(20),
             Child = Group(Label($"«{original}» можно заменить так:", 15, Ink),
-                Row(ActionButton(first, () => { if (input?.ApplyChoice(first) == true) dialog.Close(); }, true),
-                    ActionButton(second, () => { if (input?.ApplyChoice(second) == true) dialog.Close(); })))
+                ActionButton(first, () => Choose(first), true), ActionButton(second, () => Choose(second)))
         };
+        choiceDialog = dialog;
+        bool selecting = false;
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        timeout.Tick += (_, _) => dialog.Close();
+        dialog.Closed += (_, _) =>
+        {
+            timeout.Stop();
+            if (!selecting && demoStart is null && input?.HasChoice(original) == true) input.ReleaseOffer();
+            choiceDialog = null;
+        };
+        timeout.Start();
         dialog.Show();
+
+        void Choose(string chosen)
+        {
+            selecting = true;
+            dialog.Close();
+            if (demoStart is int start)
+            {
+                string expected = original + " ";
+                if (!settings.Enabled || demo.Text is not { } text || demo.SelectionStart != demo.SelectionEnd ||
+                    demo.CaretIndex != start + expected.Length || !text.AsSpan(start).StartsWith(expected)) return;
+                ReplaceDemo(start, expected.Length, chosen + " ");
+                lastDemoEdit = (start, expected, chosen + " ");
+                demo.Focus();
+            }
+            else if (input?.ApplyChoice(original, chosen) != true)
+                status.Text = "Текст или поле ввода изменились. Замена пропущена.";
+        }
     }
 
     private void RememberWord(string word)
@@ -737,15 +844,15 @@ internal sealed class SettingsWindow : Window
             status.Text = "Это слово нельзя добавить в исключения.";
             return;
         }
-        var values = (settings.Words ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
-        if (values.Any(item => item.Equals(token, StringComparison.OrdinalIgnoreCase)))
+        var saved = SettingsImport.MergeWords(settings.Words, token);
+        if (saved.Added == 0)
         {
             status.Text = $"«{token}» уже в списке «Мои слова».";
             return;
         }
-        values.Add(token);
-        string text = string.Join('\n', values);
-        if (Save(settings with { Words = text }, $"«{token}» больше не считается ошибкой.")) words.Text = text;
+        string draft = words.Text ?? "";
+        string updated = draft == settings.Words ? saved.Text : SettingsImport.MergeWords(draft, token).Text;
+        if (Save(settings with { Words = saved.Text }, $"«{token}» больше не считается ошибкой.")) words.Text = updated;
     }
 
     private async Task ImportLists()
@@ -785,7 +892,7 @@ internal sealed class SettingsWindow : Window
     private static TextBlock Label(string text, double size, IBrush color, bool bold = false) => new()
     { Text = text, FontSize = size, Foreground = color, FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, TextWrapping = TextWrapping.Wrap };
     private static Border Card(Control content, IBrush? background = null) => new()
-    { Child = content, Padding = new Thickness(18), CornerRadius = new CornerRadius(16), Background = background ?? Brushes.White,
+    { Child = content, Padding = new Thickness(18), CornerRadius = new CornerRadius(16), Background = background ?? Sidebar,
         BorderBrush = BorderTone, BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 6) };
     private static Border Bubble(string text) => new()
     {
@@ -803,7 +910,7 @@ internal sealed class SettingsWindow : Window
     private static TextBox EditBox(double height, string text) => new()
     {
         Height = height, Text = text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-        Background = Brushes.White, CornerRadius = new CornerRadius(16), Padding = new Thickness(12, 8),
+        Background = Field, Foreground = Ink, CornerRadius = new CornerRadius(16), Padding = new Thickness(12, 8),
         BorderBrush = BorderTone, BorderThickness = new Thickness(1)
     };
     private static Button ActionButton(string title, Action action, bool primary = false)
@@ -812,7 +919,7 @@ internal sealed class SettingsWindow : Window
         {
             Content = title, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(12),
             Padding = new Thickness(16, 8), MinHeight = 36, FontWeight = FontWeight.SemiBold,
-            Background = primary ? Accent : Field, Foreground = primary ? Brushes.White : Ink,
+            Background = primary ? Accent : Field, Foreground = primary ? Canvas : Ink,
             BorderBrush = primary ? Accent : BorderTone, BorderThickness = new Thickness(1)
         };
         button.Click += (_, _) => action();

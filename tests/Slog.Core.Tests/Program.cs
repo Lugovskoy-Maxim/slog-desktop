@@ -6,9 +6,10 @@ if (args is ["--issue", var term])
 }
 
 var failures = KeyFlow.InputChecks.Failures();
+CorrectionChecks.Run(failures);
 if (failures.Count == 0)
 {
-    Console.WriteLine("PASS license check, input source selection, macOS text injection, and Windows layout plans");
+    Console.WriteLine("PASS corrections, suggestions, allocations, license check, input source selection, macOS text injection, and Windows layout plans");
     return 0;
 }
 

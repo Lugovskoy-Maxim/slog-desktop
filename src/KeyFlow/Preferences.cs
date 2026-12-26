@@ -22,6 +22,7 @@ internal sealed record Preferences
     public bool OfferChoices { get; set; } = true;
     public bool SignalReplacements { get; set; } = true;
     public bool ShowCaretBadge { get; set; } = true;
+    public bool StartHiddenOnMac { get; set; }
     public bool CompactMode { get; set; } = false;
     public bool FollowSystemTheme { get; set; } = true;
     public bool WizardCompleted { get; set; } = true;
@@ -59,6 +60,7 @@ internal readonly record struct Shortcut(uint Modifiers, uint Key)
 
 internal sealed class SettingsStore(string directory)
 {
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string path = Path.Combine(directory, "settings.json");
     public string? Warning { get; private set; }
     public bool FirstRun { get; private set; }
@@ -72,7 +74,8 @@ internal sealed class SettingsStore(string directory)
                 FirstRun = true;
                 return new() { WizardCompleted = false };
             }
-            var value = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path));
+            using var input = File.OpenRead(path);
+            var value = JsonSerializer.Deserialize<Preferences>(input, JsonOptions);
             if (value is null || value.Words is null || value.Replacements is null ||
                 value.Exclusions is null || value.Shortcuts is null)
                 throw new InvalidDataException();
@@ -115,7 +118,8 @@ internal sealed class SettingsStore(string directory)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var pending = path + ".tmp";
-        File.WriteAllText(pending, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+        using (var output = File.Create(pending))
+            JsonSerializer.Serialize(output, settings, JsonOptions);
         File.Move(pending, path, overwrite: true);
         Warning = null;
     }
@@ -144,6 +148,40 @@ internal static class FieldSensitivity
 
 internal static class SettingsImport
 {
+    internal readonly record struct WordImport(string Text, int Added, int Duplicates, int Invalid)
+    {
+        public string Summary => $"Добавлено {Added:N0}, повторов {Duplicates:N0}, некорректных записей {Invalid:N0}." +
+            (Added > 0 ? " Нажмите «Сохранить»." : "");
+    }
+
+    public static WordImport MergeWords(string draft, string incoming)
+    {
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var word in Tokens(draft)) known.Add(word.Replace('’', '\''));
+        var result = new System.Text.StringBuilder();
+        int added = 0, duplicates = 0, invalid = 0;
+        foreach (var word in Tokens(incoming))
+        {
+            if (word.Length > 60 || TextRules.GetAlphabet(word) == Alphabet.Other) { invalid++; continue; }
+            if (!known.Add(word.Replace('’', '\''))) { duplicates++; continue; }
+            if (added++ == 0) result.Append(draft);
+            if (result.Length > 0 && result[^1] != '\n') result.AppendLine();
+            result.Append(word);
+        }
+        return new(added == 0 ? draft : result.ToString(), added, duplicates, invalid);
+    }
+
+    private static IEnumerable<string> Tokens(string text)
+    {
+        int start = 0;
+        for (int i = 0; i <= text.Length; i++)
+        {
+            if (i < text.Length && !char.IsWhiteSpace(text[i])) continue;
+            if (i > start) yield return text[start..i];
+            start = i + 1;
+        }
+    }
+
     public static Preferences Merge(Preferences current, string fileText)
     {
         var exclusions = new List<string>(TextRules.Lines(current.Exclusions));

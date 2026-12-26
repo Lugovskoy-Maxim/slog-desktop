@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -11,6 +12,7 @@ internal sealed class WordLexicon
 {
     private readonly byte[] forms;
     private readonly int[] offsets;
+    private readonly Dictionary<uint, (int Start, int End)> ranges = new();
     private readonly Dictionary<string, int> frequencies = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> corrections = new(StringComparer.Ordinal);
 
@@ -26,15 +28,25 @@ internal sealed class WordLexicon
             forms = reader.ReadBytes(length);
             offsets = new int[count + 1];
             int cursor = 0;
+            uint previous = 0;
+            int start = 0;
             for (int index = 0; index < count; index++)
             {
                 offsets[index] = cursor;
                 int end = forms.AsSpan(cursor).IndexOf((byte)'\n');
-                if (end < 0) throw new InvalidDataException("Словарь KeyFlow не удалось прочитать.");
+                if (end <= 0) throw new InvalidDataException("Словарь KeyFlow не удалось прочитать.");
+                uint prefix = Prefix(forms.AsSpan(cursor, end));
+                if (prefix != previous)
+                {
+                    if (index > 0) ranges.Add(previous, (start, index));
+                    previous = prefix;
+                    start = index;
+                }
                 cursor += end + 1;
             }
             if (cursor != length) throw new InvalidDataException("Повреждён индекс словаря KeyFlow.");
             offsets[count] = cursor;
+            if (count > 0) ranges.Add(previous, (start, count));
         }
 
         using (var reader = new StreamReader(Open($"{language}.freq.gz")))
@@ -54,15 +66,28 @@ internal sealed class WordLexicon
     }
 
     public int Frequency(string normalized) => frequencies.GetValueOrDefault(normalized);
+    public int Frequency(ReadOnlySpan<char> normalized) =>
+        frequencies.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(normalized, out int count) ? count : 0;
     public string? Correction(string normalized) => corrections.GetValueOrDefault(normalized);
+
+    // Two Cyrillic letters or up to four ASCII characters. Short forms get
+    // zero padding so they never read into the next dictionary entry.
+    private static uint Prefix(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length >= 4) return BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        uint key = 0;
+        for (int i = 0; i < bytes.Length; i++) key |= (uint)bytes[i] << (8 * i);
+        return key;
+    }
 
     public bool HasForm(string normalized)
     {
         if (normalized.Length is 0 or > 64) return false;
         Span<byte> query = stackalloc byte[Encoding.UTF8.GetMaxByteCount(normalized.Length)];
         int size = Encoding.UTF8.GetBytes(normalized.AsSpan(), query);
-        int lower = 0;
-        int upper = Count - 1;
+        if (!ranges.TryGetValue(Prefix(query[..size]), out var range)) return false;
+        int lower = range.Start;
+        int upper = range.End - 1;
         while (lower <= upper)
         {
             int index = lower + ((upper - lower) / 2);

@@ -43,7 +43,10 @@ internal sealed class SlogApplication : Application
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var profile = new SettingsStore(Path.Combine(home, "Library", "Application Support", "Slog"));
-            desktop.MainWindow = new SettingsWindow(new TextRules(), profile, () => desktop.Shutdown());
+            var window = new SettingsWindow(new TextRules(), profile, () => desktop.Shutdown());
+            bool background = desktop.Args?.Contains("--background") == true;
+            // Keep the tray and event tap alive even when there is no visible window.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => window.StartDesktop(background));
         }
         base.OnFrameworkInitializationCompleted();
     }

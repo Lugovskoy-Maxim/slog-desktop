@@ -214,6 +214,8 @@ internal sealed class Verification(TextRules rules)
         Expected("Пожалуста", Alphabet.Russian, "Пожалуйста");
         Expected("вобщем", Alphabet.Russian, "в общем");
         Expected("Комисия", Alphabet.Russian, "Комиссия");
+        Expected("Приложние", Alphabet.Russian, "Приложение");
+        Expected("расклдака", Alphabet.Russian, "раскладка");
         Expected("изза", Alphabet.Russian, "из-за");
 
         foreach (string word in new[] { "переосвидетельствования", "высокопроизводительных", "маркетплейсами", "кешированием" })
@@ -229,6 +231,10 @@ internal sealed class Verification(TextRules rules)
 
         rules.Configure(settings with { Words = "ghbdtn почта Редкотестарь" });
         Expected("ghbdtn", Alphabet.English, null);
+        Expected("редкотстарь", Alphabet.Russian, "редкотестарь");
+        Expected("редкотесттарь", Alphabet.Russian, "редкотестарь");
+        Expected("редкотестирь", Alphabet.Russian, "редкотестарь");
+        Expected("редкотестраь", Alphabet.Russian, "редкотестарь");
         Expected(TextRules.Convert("Редкотестарь", Alphabet.Russian), Alphabet.English, "Редкотестарь");
         rules.Configure(settings);
         Check("typo toggle respected", rules.Correct("вобщем", Alphabet.Russian, settings with { AutoTypos = false }) is null);

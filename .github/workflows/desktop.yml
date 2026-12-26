@@ -1,0 +1,99 @@
+name: Desktop checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet run -c Release --project tests/Slog.Core.Tests
+      - name: Check both Mac bundles and run the native engine
+        if: runner.os == 'macOS'
+        run: |
+          bash -n tools/notarize-mac.sh
+          for arch in arm64 x64; do
+            rid=osx-$arch
+            dotnet publish src/Slog.Mac -c Release -r "$rid" --self-contained true -p:DebugType=None -o "dist/$rid"
+            dotnet run tools/PackMac.cs -- "dist/$rid" src/Slog.Mac/Assets/Slog.png NOTICE.txt "dist/$rid.zip"
+            ditto -x -k "dist/$rid.zip" "dist/test-$arch"
+            bundle="dist/test-$arch/Slog.app/Contents"
+            plutil -lint "$bundle/Info.plist"
+            test -x "$bundle/MacOS/Slog"
+            test -x "$bundle/MacOS/createdump"
+            if [[ "$(lipo -archs "$bundle/MacOS/Slog")" == "$(uname -m)" ]]; then
+              "$bundle/MacOS/Slog" --verify-engine
+              native_checked=yes
+            fi
+          done
+          test "${native_checked:-no}" = yes
+      - name: Check Windows dictionaries and editor
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet build src/KeyFlow -c Debug
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($case in 'words','demo') {
+            $process = Start-Process src/KeyFlow/bin/Debug/net10.0-windows/Slog.exe -ArgumentList "--verify-$case","$case.txt" -Wait -PassThru
+            Get-Content "$case.txt"
+            if ($process.ExitCode) { exit $process.ExitCode }
+          }
+      - name: Install and remove the per-user MSI on the disposable runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --tool-path dist/tools wix --version 6.0.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet publish src/KeyFlow -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o dist/check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dist/tools/wix.exe build installer/Slog.wxs -arch x64 -d "ProjectRoot=$PWD" -d "PublishDir=$PWD\dist\check" -o dist/check.msi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/check-windows-package.ps1 -Msi dist/check.msi -Exe dist/check/Slog.exe
+          $exe = "$env:LOCALAPPDATA\Programs\Slog\Slog.exe"
+          $legacy = "$env:LOCALAPPDATA\Programs\RegisteredState\Slog.exe"
+          $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if ((Test-Path $exe) -or (Test-Path $legacy)) { throw 'Expected a clean runner' }
+
+          function Invoke-Setup([string]$Action, [string]$Package) {
+            $process = Start-Process msiexec.exe -ArgumentList $Action,$Package,'/qn','/norestart','/L*v','dist\setup.log' -Wait -PassThru
+            if ($process.ExitCode) {
+              Get-Content dist/setup.log -Tail 100
+              throw "MSI returned $($process.ExitCode)"
+            }
+          }
+          function Test-Installation {
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash dist/check/Slog.exe).Hash) { throw 'Installed EXE mismatch' }
+            $command = Get-ItemPropertyValue $runKey Slog
+            if ($command -ne ('"' + $exe + '" --background')) { throw "Wrong autostart target $command" }
+            $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Слог.lnk'
+            if (!(Test-Path $shortcut) -or (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath -ne $exe) {
+              throw 'Invalid Start menu shortcut'
+            }
+            if (Test-Path $legacy) { throw 'Legacy executable left behind' }
+            Invoke-Setup /x dist\check.msi
+            if ((Test-Path $exe) -or (Test-Path $shortcut) -or (Get-ItemPropertyValue $runKey Slog -ErrorAction SilentlyContinue)) {
+              throw 'Uninstall left the EXE, shortcut or autorun entry behind'
+            }
+          }
+          Invoke-Setup /i dist\check.msi
+          Test-Installation
+
+          # Simulate the observed 2.3.0 destination with local binaries, without downloading or running an old release.
+          [xml]$fixture = Get-Content installer/Slog.wxs -Raw
+          $fixture.Wix.Package.Version = '2.3.0'
+          $fixture.SelectSingleNode("//*[@Id='InstallFolder']").SetAttribute('Name','RegisteredState')
+          $fixture.Save("$PWD\dist\legacy.wxs")
+          dist/tools/wix.exe build dist/legacy.wxs -arch x64 -d "ProjectRoot=$PWD" -d "PublishDir=$PWD\dist\check" -o dist/legacy.msi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Invoke-Setup /i dist\legacy.msi
+          if (!(Test-Path $legacy)) { throw 'Legacy fixture is missing' }
+          Invoke-Setup /i dist\check.msi
+          Test-Installation

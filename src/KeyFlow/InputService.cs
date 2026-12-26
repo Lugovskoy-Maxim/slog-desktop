@@ -98,11 +98,7 @@ internal sealed class InputService : IDisposable
             var module = Win32.GetModuleHandle(null);
             keyboard = Win32.SetWindowsHookExW(Win32.KeyboardHook, keyboardHandler, module, 0);
             mouse = Win32.SetWindowsHookExW(Win32.MouseHook, mouseHandler, module, 0);
-            if (keyboard != 0 && mouse == 0)
-            {
-                Win32.UnhookWindowsHookEx(keyboard);
-                keyboard = 0;
-            }
+            if (keyboard == 0 || mouse == 0) ReleaseHooks();
         }
         catch (Exception)
         {
@@ -199,7 +195,10 @@ internal sealed class InputService : IDisposable
             if (code >= 0 && message.ToInt32() is 0x201 or 0x204 or 0x207 or 0x20B)
             {
                 monitor.Invalidate();
-                if (offeredWord is null) Reset();
+                generation++;
+                pending = null;
+                lastFocus = default;
+                ClearText();
             }
         }
         catch (Exception)
@@ -220,6 +219,7 @@ internal sealed class InputService : IDisposable
         // A system layout shortcut does not insert a space into the focused editor.
         if (key.Key is 0x5B or 0x5C || (key.Key == 0x20 && Win32.WindowsHeld())) return false;
 
+        CancelChoice();
         generation++;
         pending = null;
         var focus = Win32.Focus();
@@ -250,7 +250,6 @@ internal sealed class InputService : IDisposable
             return false;
         }
 
-        if (offeredWord is not null) { offeredWord = null; offeredFocus = default; }
         if (key.Key == 0x08)
         {
             lastWord = null;
@@ -393,15 +392,28 @@ internal sealed class InputService : IDisposable
         return true;
     }
 
-    public bool ApplyChoice(string chosen)
+    public bool HasChoice(string original) => ReferenceEquals(offeredWord, original);
+
+    public void CancelChoice()
     {
-        if (offeredWord is not { } word || chosen.Length == 0 || chosen.Length > 64) return false;
-        var target = offeredFocus;
         offeredWord = null;
         offeredFocus = default;
-        if (target.Foreground != 0) Win32.SetForegroundWindow(target.Foreground);
-        if (target.Control != 0) Win32.SetFocus(target.Control);
+    }
+
+    public async Task<bool> ApplyChoiceAsync(string expected, string chosen)
+    {
+        if (disposed || !licensed || !preferences.Enabled || !HasChoice(expected) || chosen.Length is 0 or > 64)
+            return false;
+        string word = expected;
+        var target = offeredFocus;
+        CancelChoice();
+        int before = generation;
+        if (!target.SameControl(Win32.Focus())) return false;
+        var check = await Task.Run(() => FocusMonitor.Selection(target, word + " "));
+        if (!check.Safe || disposed || before != generation || !preferences.Enabled || !licensed ||
+            !target.SameControl(Win32.Focus()) || Win32.Modifiers() != 0 || Win32.WindowsHeld()) return false;
         if (!Win32.Replace(word.Length + 1, chosen + " ", false)) return false;
+        lastFocus = target;
         lastEdit = new(word, chosen, " ", Alphabet.Other, Alphabet.Other);
         lastWord = new(chosen, " ", target.Alphabet);
         committed = lastWord;
@@ -572,6 +584,7 @@ internal sealed class InputService : IDisposable
 
     private void Reset()
     {
+        CancelChoice();
         generation++;
         pending = null;
         lastFocus = default;

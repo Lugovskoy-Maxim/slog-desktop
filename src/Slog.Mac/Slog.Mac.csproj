@@ -5,14 +5,14 @@
     <AssemblyName>Slog</AssemblyName>
     <RootNamespace>Slog.Mac</RootNamespace>
     <Product>Слог</Product>
-    <Version>2.3.0</Version>
+    <Version>2.3.1</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia.Native" Version="11.3.12" />
-    <PackageReference Include="Avalonia.Skia" Version="11.3.12" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.12" />
+    <PackageReference Include="Avalonia.Native" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Skia" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
     <Compile Include="../KeyFlow/TextRules.cs;../KeyFlow/TextRules.More.cs;../KeyFlow/WordLexicon.cs;../KeyFlow/ContextModel.cs;../KeyFlow/Preferences.cs" />
     <Compile Include="../KeyFlow/MacInputSources.cs;../KeyFlow/PlatformInput.cs;../KeyFlow/InputChecks.cs" />
     <Compile Include="../KeyFlow/LicenseGate.cs;../KeyFlow/LicenseSecret.cs" />

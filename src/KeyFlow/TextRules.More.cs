@@ -124,9 +124,15 @@ internal sealed partial class TextRules
         var lines = new List<string>();
         foreach (string line in Lines(text))
         {
-            lines.Add(TryReadRule(line, out string trigger, out string value)
+            if (lines.Count == 8)
+            {
+                lines.Add("Показаны первые 8 правил. При сохранении проверим все строки.");
+                break;
+            }
+            string preview = TryReadRule(line, out string trigger, out string value)
                 ? trigger + " → " + value
-                : "Проверьте строку: " + line);
+                : "Проверьте строку: " + line;
+            lines.Add(preview.Length <= 100 ? preview : preview[..(char.IsHighSurrogate(preview[99]) ? 99 : 100)] + "…");
         }
         return lines.Count == 0 ? "Нет правил." : string.Join('\n', lines);
     }
@@ -186,8 +192,7 @@ internal sealed partial class TextRules
         if (personal.Contains(normalized) || names.Contains(normalized)) return null;
         WordLexicon lexicon = Words(source);
         if (IsVerified(lexicon, normalized, source) || lexicon.Correction(normalized) is not null) return null;
-        string context = preferences.ContextualTypos && GetAlphabet(previousWord) == source ? ContextWord(previousWord) : "";
-        (string? first, string? second) = CloseEdits(normalized, source, lexicon, context);
+        (string? first, string? second) = CloseEdits(normalized, source, lexicon);
         if (first is null || second is null) return null;
         return (MatchCase(token, first), MatchCase(token, second));
     }
@@ -200,6 +205,8 @@ internal sealed partial class TextRules
         if (!ordinary) return null;
         ContextModel model = source == Alphabet.English ? enContext : ruContext;
         int ownFrequency = lexicon.Frequency(normalized);
+        if (ownFrequency is <= 0 or >= 2000) return null;
+        int minimumFrequency = Math.Max(1000, 20 * ownFrequency);
         int ownSupport = model.Support(left, normalized);
         bool contentRight = following.Length >= 3 && GetAlphabet(following) == source && !FunctionWords.Contains(following);
         int ownRight = contentRight ? model.Support(normalized, following) : 0;
@@ -207,15 +214,22 @@ internal sealed partial class TextRules
         int bestSupport = -1;
         int bestFrequency = 0;
         int runnerUp = 0;
-        foreach (string candidate in SameLengthEdits(normalized, source))
+        // A substitution changes one position, a nontrivial swap changes two.
+        // Each candidate occurs once, so no deduplication set is needed.
+        VisitEdits(normalized, source, Consider, sameLengthOnly: true);
+        if (best is null || (runnerUp > 0 && bestSupport < 4L * runnerUp)) return null;
+        return MatchCase(word, best);
+
+        void Consider(ReadOnlySpan<char> value, int weight)
         {
-            if (candidate == normalized || personal.Contains(candidate)) continue;
-            if (!IsVerified(lexicon, candidate, source) && !names.Contains(candidate)) continue;
-            int frequency = lexicon.Frequency(candidate);
+            int frequency = lexicon.Frequency(value);
+            if (frequency < minimumFrequency) return;
+            string candidate = value.ToString();
+            if (personal.Contains(candidate) || (!IsVerified(lexicon, candidate, source) && !names.Contains(candidate))) return;
             int support = model.Support(left, candidate);
             int rightSupport = contentRight ? model.Support(candidate, following) : 0;
-            if (!AcceptRealWord(left, following, support, frequency, ownSupport, ownFrequency, rightSupport, ownRight, contentRight))
-                continue;
+            if (!AcceptRealWord(left, support, ownSupport, rightSupport, ownRight, contentRight))
+                return;
             if (support > bestSupport || (support == bestSupport && frequency > bestFrequency))
             {
                 runnerUp = best is null ? 0 : bestSupport;
@@ -226,15 +240,10 @@ internal sealed partial class TextRules
             else if (support > runnerUp)
                 runnerUp = support;
         }
-        if (best is null || (runnerUp > 0 && bestSupport < 4L * runnerUp)) return null;
-        return MatchCase(word, best);
     }
 
-    private static bool AcceptRealWord(string left, string following, int support, int frequency, int ownSupport,
-        int ownFrequency, int rightSupport, int ownRight, bool contentRight)
+    private static bool AcceptRealWord(string left, int support, int ownSupport, int rightSupport, int ownRight, bool contentRight)
     {
-        if (frequency < 1000 || ownFrequency <= 0 || ownFrequency >= 2000 || frequency < 20L * ownFrequency)
-            return false;
         if (ownRight > rightSupport && ownRight >= 4) return false;
         bool pronoun = NominativePronouns.Contains(left);
         bool supported = ownSupport == 0 || support >= 4 * ownSupport;
@@ -242,28 +251,6 @@ internal sealed partial class TextRules
         if (!pronoun && support >= 8) return true;
         if (!pronoun && support >= 4 && ownSupport == 0 && contentRight) return true;
         return pronoun && support >= 8 && contentRight && rightSupport >= 8 && ownRight == 0;
-    }
-
-    private static IEnumerable<string> SameLengthEdits(string word, Alphabet language)
-    {
-        string letters = language == Alphabet.English
-            ? "abcdefghijklmnopqrstuvwxyz"
-            : "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (int index = 0; index < word.Length; index++)
-        {
-            foreach (char ch in letters)
-            {
-                if (ch == word[index]) continue;
-                string candidate = word[..index] + ch + word[(index + 1)..];
-                if (seen.Add(candidate)) yield return candidate;
-            }
-            if (index + 1 < word.Length && word[index] != word[index + 1])
-            {
-                string swapped = word[..index] + word[index + 1] + word[index] + word[(index + 2)..];
-                if (seen.Add(swapped)) yield return swapped;
-            }
-        }
     }
 
     private string? FixCapsLock(string word, string normalized, WordLexicon lexicon, Alphabet source)
@@ -278,37 +265,24 @@ internal sealed partial class TextRules
         return null;
     }
 
-    private (string? First, string? Second) CloseEdits(string word, Alphabet language, WordLexicon lexicon, string previous)
+    private (string? First, string? Second) CloseEdits(string word, Alphabet language, WordLexicon lexicon)
     {
-        string letters = language == Alphabet.English
-            ? "abcdefghijklmnopqrstuvwxyz"
-            : "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
-        ContextModel model = language == Alphabet.English ? enContext : ruContext;
         var candidates = new Dictionary<string, long>(StringComparer.Ordinal);
-        for (int index = 0; index <= word.Length; index++)
-        {
-            foreach (char ch in letters) Consider(word.Insert(index, ch.ToString()), 2);
-            if (index == word.Length) break;
-            Consider(word.Remove(index, 1), 2);
-            foreach (char ch in letters)
-                if (ch != word[index]) Consider(word[..index] + ch + word[(index + 1)..], 1);
-            if (index + 1 < word.Length)
-                Consider(word[..index] + word[index + 1] + word[index] + word[(index + 2)..], 3);
-        }
+        VisitEdits(word, language, Consider);
         var best = candidates.OrderByDescending(pair => pair.Value).Take(2).ToArray();
         if (best.Length < 2 || best[0].Value <= 0 || best[1].Value <= 0) return (null, null);
-        if (best.Length == 1 || best[0].Value / 8 >= best[1].Value) return (null, null);
+        if (best[0].Value / 8 >= best[1].Value) return (null, null);
         if (best[0].Value < 2 * best[1].Value) return (null, null);
         return (best[0].Key, best[1].Key);
 
-        void Consider(string candidate, int weight)
+        void Consider(ReadOnlySpan<char> value, int weight)
         {
-            if (candidate == word || personal.Contains(candidate) || names.Contains(candidate)) return;
-            int count = lexicon.Frequency(candidate);
-            int support = previous.Length != 0 ? model.Support(previous, candidate) : 0;
-            if ((count < 450 && support < 3) || !IsVerified(lexicon, candidate, language)) return;
-            long score = count >= 450 ? (long)weight * count : 0;
-            if (score <= 0) return;
+            // Choices are ranked solely by positive frequency scores.
+            int count = lexicon.Frequency(value);
+            if (count < 450) return;
+            string candidate = value.ToString();
+            if (personal.Contains(candidate) || names.Contains(candidate) || !IsVerified(lexicon, candidate, language)) return;
+            long score = (long)weight * count;
             candidates[candidate] = Math.Max(candidates.GetValueOrDefault(candidate), score);
         }
     }

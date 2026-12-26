@@ -105,6 +105,8 @@ internal sealed class MacInput : IDisposable
         settings = updated;
         rules.Configure(updated);
         ClearText();
+        ReleaseFocus();
+        ReleaseOffer();
         excluded.Clear();
         foreach (var name in TextRules.Lines(updated.Exclusions))
             excluded.Add(name.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name);
@@ -128,6 +130,8 @@ internal sealed class MacInput : IDisposable
     }
 
     public void SwitchLayout(Alphabet target) => SwitchAndRefresh(target);
+
+    public bool Connected => inputAllowed && tap != 0 && source != 0;
 
     public Alphabet ActiveLayout() => MacNative.Layout(sources.Languages);
 
@@ -345,18 +349,16 @@ internal sealed class MacInput : IDisposable
         return true;
     }
 
-    public bool ApplyChoice(string chosen)
+    public bool HasChoice(string original) => ReferenceEquals(offeredWord, original);
+
+    public bool ApplyChoice(string word, string chosen)
     {
-        if (offeredWord is not { } typed || offeredElement == 0 || chosen.Length is 0 or > 64) return false;
-        nint element = offeredElement;
-        string word = typed;
-        offeredElement = 0;
-        offeredWord = null;
-        var removal = MacTextInjection.Measure(word + " ");
-        bool replaced = MacNative.ReplaceText(element, selectedRange, selectionProperty,
-            removal.Utf16Units, removal.Keystrokes, chosen + " ", callbackProxy);
-        MacNative.CFRelease(element);
-        if (!replaced) return false;
+        if (!HasChoice(word) || offeredElement == 0 || chosen.Length is 0 or > 64) return false;
+        bool valid = Connected && settings.Enabled && focus != 0 && MacNative.CFEqual(offeredElement, focus);
+        ReleaseOffer();
+        string suffix = word + " ";
+        if (!valid || !SameFocus() || !MacNative.MatchesBeforeCaret(focus, selectedRange, stringForRange, suffix) ||
+            !SameFocus() || !ApplyText(suffix, chosen + " ")) return false;
         lastEdit = new Edit(word, chosen, " ", alphabet, Alphabet.Other);
         completed = new CompletedWord(chosen, " ");
         committed = completed;
@@ -372,7 +374,7 @@ internal sealed class MacInput : IDisposable
         if (focus != 0) offeredElement = MacNative.CFRetain(focus);
     }
 
-    private void ReleaseOffer()
+    public void ReleaseOffer()
     {
         offeredWord = null;
         if (offeredElement != 0) MacNative.CFRelease(offeredElement);
@@ -580,6 +582,7 @@ internal sealed class MacInput : IDisposable
     private void Disconnect()
     {
         ClearText();
+        ReleaseOffer();
         ReleaseFocus();
         if (source != 0)
         {

@@ -3,12 +3,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Слог" Icon="Data/KeyFlow.ico" Width="1040" Height="900" MinWidth="840" MinHeight="700"
         Background="{DynamicResource Canvas}" WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI Variable Text, Segoe UI, Noto Sans, DejaVu Sans, Global User Interface" Foreground="#1C1C1E"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Noto Sans, DejaVu Sans, Global User Interface" Foreground="{DynamicResource Ink}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
-        <SolidColorBrush x:Key="Accent" Color="#3390EC" />
+        <SolidColorBrush x:Key="Accent" Color="#1264BA" />
+        <SolidColorBrush x:Key="LinkInk" Color="#1264BA" />
         <SolidColorBrush x:Key="Ink" Color="#1C1C1E" />
-        <SolidColorBrush x:Key="Muted" Color="#8E8E93" />
+        <SolidColorBrush x:Key="Muted" Color="#59677B" />
         <SolidColorBrush x:Key="Stroke" Color="#E5E5EA" />
         <SolidColorBrush x:Key="Canvas" Color="#F2F2F7" />
         <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF" />
@@ -21,12 +22,12 @@
             <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI, Noto Sans, DejaVu Sans, Global User Interface" />
             <Setter Property="FontSize" Value="28" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="{StaticResource Ink}" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="Margin" Value="2,0,0,4" />
         </Style>
         <Style x:Key="Caption" TargetType="TextBlock">
             <Setter Property="FontSize" Value="14" />
-            <Setter Property="Foreground" Value="{StaticResource Muted}" />
+            <Setter Property="Foreground" Value="{DynamicResource Muted}" />
             <Setter Property="LineHeight" Value="20" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
@@ -37,7 +38,7 @@
         </Style>
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource CardBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="16" />
             <Setter Property="Padding" Value="18" />
@@ -64,11 +65,11 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Row" Property="Background" Value="{DynamicResource NavOn}" />
-                                <Setter Property="Foreground" Value="#2481CC" />
+                                <Setter Property="Foreground" Value="{DynamicResource LinkInk}" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Row" Property="BorderBrush" Value="#3390EC" />
+                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource LinkInk}" />
                                 <Setter TargetName="Row" Property="BorderThickness" Value="1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -81,8 +82,8 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Padding" Value="16,8" />
             <Setter Property="Background" Value="{DynamicResource Field}" />
-            <Setter Property="Foreground" Value="#1C1C1E" />
-            <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
             <Setter Property="MinHeight" Value="36" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -96,7 +97,7 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonFrame" Property="Opacity" Value="0.88" /></Trigger>
                             <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonFrame" Property="Opacity" Value="0.72" /></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ButtonFrame" Property="BorderBrush" Value="#3390EC" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ButtonFrame" Property="BorderBrush" Value="{DynamicResource LinkInk}" /></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ButtonFrame" Property="Opacity" Value="0.45" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -110,7 +111,7 @@
         </Style>
         <Style TargetType="CheckBox">
             <Setter Property="FontSize" Value="15" />
-            <Setter Property="Foreground" Value="{StaticResource Ink}" />
+            <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="Margin" Value="0,0,0,12" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="Cursor" Value="Hand" />
@@ -134,7 +135,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Track" Property="Background" Value="#3390EC" />
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource LinkInk}" />
                                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
                                 <Setter TargetName="Thumb" Property="Margin" Value="0,0,2,0" />
                             </Trigger>
@@ -143,10 +144,10 @@
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Track" Property="Opacity" Value="0.4" />
-                                <Setter Property="Foreground" Value="#8E8E93" />
+                                <Setter Property="Foreground" Value="{DynamicResource Muted}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Track" Property="BorderBrush" Value="#1C1C1E" />
+                                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Ink}" />
                                 <Setter TargetName="Track" Property="BorderThickness" Value="1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -157,10 +158,10 @@
         <Style TargetType="TextBox">
             <Setter Property="FontSize" Value="15" />
             <Setter Property="Padding" Value="12,10" />
-            <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
             <Setter Property="Background" Value="{DynamicResource CardBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
-            <Setter Property="CaretBrush" Value="#3390EC" />
+            <Setter Property="CaretBrush" Value="{DynamicResource LinkInk}" />
             <Setter Property="SelectionBrush" Value="#B7D9F8" />
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="AcceptsReturn" Value="True" />
@@ -174,7 +175,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Field" Property="BorderBrush" Value="#3390EC" />
+                                <Setter TargetName="Field" Property="BorderBrush" Value="{DynamicResource LinkInk}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Field" Property="Opacity" Value="0.6" />
@@ -187,16 +188,16 @@
     </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="236" />
+            <ColumnDefinition x:Name="MenuWidth" Width="236" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <Border x:Name="Navigation" Background="{DynamicResource CardBrush}" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0" Padding="16,22,14,16">
+        <Border x:Name="Navigation" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,1,0" Padding="16,22,14,16">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,28">
                     <Image Source="Data/KeyFlow.ico" Width="34" Height="34" Margin="0,0,10,0" />
                     <TextBlock Text="Слог" Foreground="{DynamicResource Ink}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
-                <TextBlock DockPanel.Dock="Bottom" Text="Русский  ·  English" Foreground="#8E8E93" FontSize="13" Margin="12,16,0,4" />
+                <TextBlock DockPanel.Dock="Bottom" Text="Русский  ·  English" Foreground="{DynamicResource Muted}" FontSize="13" Margin="12,16,0,4" />
                 <StackPanel>
                     <RadioButton Style="{StaticResource Nav}" Content="Обзор" Tag="Overview" Click="Navigate" IsChecked="True" GroupName="Main" />
                     <RadioButton Style="{StaticResource Nav}" Content="Словари" Tag="Dictionaries" Click="Navigate" GroupName="Main" />
@@ -241,12 +242,15 @@
                     <StackPanel x:Name="Overview">
                         <TextBlock Style="{StaticResource Title}" Text="Исправление ввода" />
                         <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18" Text="Автоматическая смена раскладки и исправление текста в Windows." />
-                        <Border Style="{StaticResource Card}" Background="#E7F3FF" BorderBrush="#D3E8FA">
+                        <Border Style="{StaticResource Card}" Background="{DynamicResource NavOn}" BorderBrush="{DynamicResource Stroke}">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock x:Name="RunState" FontSize="18" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="RunDescription" Style="{StaticResource Caption}" Margin="0,4,16,0" Foreground="#3A3A3C" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse x:Name="RunIndicator" Width="10" Height="10" Margin="0,0,9,0" />
+                                        <TextBlock x:Name="RunState" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="RunDescription" Style="{StaticResource Caption}" Margin="0,4,16,0" Foreground="{DynamicResource Ink}" />
                                     <TextBlock x:Name="UndoHint" Style="{StaticResource Caption}" Margin="0,2,16,0" />
                                 </StackPanel>
                                 <Button x:Name="ToggleButton" Grid.Column="1" Style="{StaticResource Primary}" Click="Toggle" VerticalAlignment="Center" />
@@ -272,8 +276,8 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Section}" Text="Попробуйте здесь" />
-                                <Border Background="#F2F2F7" CornerRadius="16" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,80,12">
-                                    <TextBlock Style="{StaticResource Caption}" Foreground="#3A3A3C" Text="Введите или вставьте ghbdtn и нажмите пробел." />
+                                <Border Background="{DynamicResource Field}" CornerRadius="16" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,80,12">
+                                    <TextBlock Style="{StaticResource Caption}" Foreground="{DynamicResource Ink}" Text="Введите или вставьте ghbdtn и нажмите пробел." />
                                 </Border>
                                 <TextBox x:Name="Demo" AutomationProperties.AutomationId="KeyFlowDemo" AutomationProperties.Name="Поле проверки Слога" MinHeight="52" MaxHeight="160" />
                                 <Button Content="Проверить на примере" AutomationProperties.AutomationId="KeyFlowDemoRun" Click="RunDemo" Margin="0,12,0,0" HorizontalAlignment="Left" Style="{StaticResource Primary}" />
@@ -308,6 +312,7 @@
                                 <TextBox x:Name="MyWords" AutomationProperties.Name="Пользовательский словарь" Height="205" />
                                 <DockPanel Margin="0,14,0,0" LastChildFill="False">
                                     <Button Content="Импорт TXT" Click="ImportWords" Margin="0,0,8,0" />
+                                    <Button Content="Экспорт TXT" Click="ExportWords" Margin="0,0,8,0" />
                                     <Button Content="Сохранить" Style="{StaticResource Primary}" Click="SaveWords" />
                                     <TextBlock x:Name="WordsCount" Style="{StaticResource Caption}" DockPanel.Dock="Right" VerticalAlignment="Center" />
                                 </DockPanel>
@@ -321,8 +326,8 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Section}" Text="Правила замены" />
-                                <Border Background="#F2F2F7" CornerRadius="16" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,40,12">
-                                    <TextBlock Style="{StaticResource Caption}" Foreground="#3A3A3C" Text="Одно правило на строку. Например, (c) = © или adr = Мой адрес." />
+                                <Border Background="{DynamicResource Field}" CornerRadius="16" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,40,12">
+                                    <TextBlock Style="{StaticResource Caption}" Foreground="{DynamicResource Ink}" Text="Одно правило на строку. Например, (c) = © или adr = Мой адрес." />
                                 </Border>
                                 <TextBox x:Name="ReplacementEditor" AutomationProperties.Name="Правила автозамены" Height="220" />
                                 <TextBlock x:Name="RulePreview" Style="{StaticResource Caption}" Margin="0,10,0,0" />
@@ -384,20 +389,20 @@
                                 <TextBlock x:Name="InstalledVersion" Style="{StaticResource Section}" />
                                 <TextBlock x:Name="UpdateMessage" Style="{StaticResource Caption}" Margin="0,0,0,16"
                                            AutomationProperties.LiveSetting="Polite" />
-                                <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,12"
+                                <TextBlock x:Name="UpdateInfo" Style="{StaticResource Caption}" Margin="0,0,0,12"
                                            Text="Проверка ничего не скачивает и не показывает окно. Установка начинается только по кнопке." />
                                 <CheckBox x:Name="AutoCheckUpdates" Content="Автоматически проверять наличие новых версий" Click="OptionsChanged" />
                                 <WrapPanel>
                                     <Button x:Name="CheckUpdate" Content="Проверить сейчас" Click="CheckForUpdate" Margin="0,0,8,5" />
                                     <Button x:Name="InstallUpdate" Content="Скачать и установить" Style="{StaticResource Primary}" Click="ApplyUpdate" Margin="0,0,8,5" />
-                                    <Button Content="Релизы GitHub" Click="OpenGitHubRelease" Margin="0,0,0,5" />
+                                    <Button x:Name="GitHubRelease" Content="Релизы GitHub" Click="OpenGitHubRelease" Margin="0,0,0,5" />
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
-            <Border x:Name="StatusBar" Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Stroke}" Background="{DynamicResource CardBrush}" Padding="32,10">
+            <Border x:Name="StatusBar" Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Stroke}" Background="{DynamicResource CardBrush}" Padding="32,10">
                 <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" MinHeight="20" AutomationProperties.LiveSetting="Polite" />
             </Border>
         </Grid>

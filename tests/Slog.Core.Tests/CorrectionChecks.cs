@@ -1,0 +1,112 @@
+using System.Diagnostics;
+using KeyFlow;
+
+internal static class CorrectionChecks
+{
+    internal static void Run(List<string> failures)
+    {
+        CheckIndex("en", failures);
+        CheckIndex("ru", failures);
+        var clock = Stopwatch.StartNew();
+        var rules = new TextRules();
+        Console.WriteLine($"Dictionary load: {clock.Elapsed.TotalMilliseconds:F1} ms");
+        const string draft = "Слог  hello\r\ncan't";
+        string library = string.Join("\r\n", Enumerable.Range(0, 10000).Select(i => $"k{i} = value{i}"));
+        if (TextRules.PreviewReplacements(library).Split('\n').Length != 9 ||
+            TextRules.FirstInvalidRule(library) != null ||
+            TextRules.FirstInvalidRule(library + "\r\n\n bad key = x") != (10002, library.Length + 3, 12))
+            failures.Add("rule preview limit or late error location");
+        var import = SettingsImport.MergeWords(draft, "HELLO\tслог can’t\nПример пример 123 aя");
+        if (import != new SettingsImport.WordImport(draft + Environment.NewLine + "Пример", 1, 4, 2))
+            failures.Add("dictionary import counts or draft preservation");
+        if (SettingsImport.MergeWords(import.Text, import.Text).Added != 0)
+            failures.Add("dictionary reimport duplicates");
+        var large = new Preferences
+        {
+            Words = string.Join('\n', Enumerable.Range(0, 10000).Select(i =>
+                $"custom{(char)('a' + i / 676)}{(char)('a' + i / 26 % 26)}{(char)('a' + i % 26)}")) +
+                "\r\nСлог\tслог\u00a0пример",
+            Replacements = "test = first"
+        };
+        rules.Configure(large);
+        if (rules.PersonalCount != 10002) failures.Add("large dictionary whitespace or duplicates");
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        rules.Configure(large);
+        if (GC.GetAllocatedBytesForCurrentThread() != before) failures.Add("unchanged settings allocated");
+        large.Replacements = "test = second";
+        rules.Configure(large);
+        if (rules.PersonalCount != 10002 || rules.Correct("test", Alphabet.English, large)?.Text != "second")
+            failures.Add("independent replacement refresh");
+        large.Words = "";
+        rules.Configure(large);
+        if (rules.PersonalCount != 0) failures.Add("stale personal words");
+        var settings = new Preferences { AutoLayout = false, Words = "редкотестарь" };
+        rules.Configure(settings);
+        foreach (var (word, expected) in new (string, string?)[]
+        {
+            ("Приложние", "Приложение"), ("расклдака", "раскладка"),
+            ("Атвозамена", "Автозамена"),
+            ("редкотстарь", "редкотестарь"), ("редкотесттарь", "редкотестарь"),
+            ("редкотестирь", "редкотестарь"), ("редкотестраь", "редкотестарь"),
+            ("редкотестарь", null), ("клавиатура", null)
+        })
+        {
+            string? actual = rules.Correct(word, Alphabet.Russian, settings)?.Text;
+            if (actual != expected) failures.Add($"{word}: expected {expected}, got {actual}");
+        }
+        foreach (var (left, expected) in new[] { ("black", "tea"), ("football", "team") })
+            if (rules.Correct("teaa", Alphabet.English, settings, left)?.Text != expected)
+                failures.Add($"context: {left} teaa");
+        if (rules.LowConfidenceChoice("Shert", Alphabet.English, settings) != ("Short", "Shirt"))
+            failures.Add("ranked choices with capitalization");
+        if (rules.LowConfidenceChoice("shert", Alphabet.English, settings with { OfferChoices = false }) != null)
+            failures.Add("choices disabled");
+        if (rules.Correct("shert", Alphabet.English, settings) != null)
+            failures.Add("ambiguous edit must not auto-replace");
+
+        // Warm up both paths. Only managed allocations on the typing thread are measured.
+        const string unknown = "qxzqxzqxzqxzqxzqxzqxzqxzqxzqxzqx";
+        void Type()
+        {
+            rules.Correct("hello", Alphabet.English, settings, "say");
+            rules.Correct(unknown, Alphabet.English, settings, "say");
+            rules.LowConfidenceChoice(unknown, Alphabet.English, settings);
+        }
+        for (int i = 0; i < 32; i++) Type();
+        const int iterations = 256;
+        var samples = new double[iterations];
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < iterations; i++)
+        {
+            long tick = Stopwatch.GetTimestamp();
+            Type();
+            samples[i] = Stopwatch.GetElapsedTime(tick).TotalMilliseconds;
+        }
+        long bytes = (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
+        Array.Sort(samples);
+        Console.WriteLine($"Known + unknown + choices: p50={samples[128]:F3} ms p95={samples[243]:F3} ms {bytes} B/iteration");
+        if (bytes > 32768) failures.Add($"candidate allocation regression: {bytes} bytes");
+    }
+
+    private static void CheckIndex(string language, List<string> failures)
+    {
+        var lexicon = new WordLexicon(language);
+        using var resource = typeof(WordLexicon).Assembly.GetManifestResourceStream($"KeyFlow.Data.{language}.words.gz")!;
+        using var gzip = new System.IO.Compression.GZipStream(resource, System.IO.Compression.CompressionMode.Decompress);
+        using var header = new BinaryReader(gzip);
+        int count = header.ReadInt32();
+        header.ReadInt32();
+        using var reader = new StreamReader(gzip);
+        for (int i = 0; i < count; i++)
+        {
+            string? word = reader.ReadLine();
+            if (word == null || !lexicon.HasForm(word) ||
+                (i % 31 == 0 && (lexicon.HasForm(word + "~") || lexicon.HasForm("~" + word))))
+            {
+                failures.Add($"{language} prefix index at {i}: {word}");
+                return;
+            }
+        }
+        Console.WriteLine($"{language}: verified {count:N0} dictionary entries");
+    }
+}

@@ -16,7 +16,7 @@ internal sealed class ContextModel
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"KeyFlow.Data.{language}.context.gz")
             ?? throw new InvalidDataException($"Локальная языковая модель {language} отсутствует в сборке KeyFlow.");
-        using var reader = new BinaryReader(new GZipStream(stream, CompressionMode.Decompress));
+        using var reader = new BinaryReader(new BufferedStream(new GZipStream(stream, CompressionMode.Decompress), 65536));
         int count = reader.ReadInt32();
         keys = new ulong[count];
         counts = new ushort[count];
@@ -27,14 +27,14 @@ internal sealed class ContextModel
         }
     }
 
-    public int Support(string previous, string candidate)
+    public int Support(string previous, ReadOnlySpan<char> candidate)
     {
         int index = Array.BinarySearch(keys, PairKey(previous, candidate));
         return index >= 0 ? counts[index] : 0;
     }
 
     // Must match the training tool's stable UTF-16 hash.
-    private static ulong PairKey(string previous, string current)
+    private static ulong PairKey(string previous, ReadOnlySpan<char> current)
     {
         const ulong prime = 1099511628211UL;
         ulong hash = 14695981039346656037UL;
