@@ -131,8 +131,8 @@ internal sealed partial class TextRules
                 (verified || frequency >= 30))
                 return (word[0] + word[1..].ToLowerInvariant() + suffix, Alphabet.Other);
 
-            if (sameAlphabet && preferences.FixCapsLock &&
-                FixCapsLock(word, normalized, originalWords, source) is { } capped)
+            if (verified && preferences.FixCapsLock &&
+                FixCapsLock(word, normalized, originalWords) is { } capped)
                 return (capped + suffix, Alphabet.Other);
 
             if (verified)
@@ -284,12 +284,15 @@ internal sealed partial class TextRules
                 word.AsSpan(i).CopyTo(buffer[(i + 1)..]);
                 foreach (char ch in letters)
                 {
+                    // Insertions inside a run of equal letters produce the same
+                    // spelling. Keep the leftmost edit, likewise for deletions.
+                    if (i > 0 && ch == word[i - 1]) continue;
                     buffer[i] = ch;
                     visit(buffer, 2);
                 }
                 if (i == word.Length) break;
                 word.AsSpan(i + 1).CopyTo(buffer[i..]);
-                visit(buffer[..(word.Length - 1)], 2);
+                if (i == 0 || word[i] != word[i - 1]) visit(buffer[..(word.Length - 1)], 2);
             }
             else if (i == word.Length) break;
             word.AsSpan(i + 1).CopyTo(buffer[(i + 1)..]);
@@ -311,32 +314,32 @@ internal sealed partial class TextRules
     private string? Suggest(string word, Alphabet language, WordLexicon words, string previous)
     {
         var model = language == Alphabet.English ? enContext : ruContext;
-        var candidates = new Dictionary<string, (long Score, int Support)>(StringComparer.Ordinal);
         ulong leftKey = ContextModel.LeftKey(previous);
-        VisitEdits(word, language, AddCandidate);
         string? best = null, contextual = null;
         long top = 0, second = 0;
         int supportTop = 0, supportSecond = 0;
-        foreach (var (candidate, rank) in candidates)
-        {
-            if (rank.Score > top) { second = top; top = rank.Score; best = candidate; }
-            else second = Math.Max(second, rank.Score);
-            if (rank.Support > supportTop)
-            {
-                supportSecond = supportTop;
-                supportTop = rank.Support;
-                contextual = candidate;
-            }
-            else supportSecond = Math.Max(supportSecond, rank.Support);
-        }
+        VisitEdits(word, language, AddCandidate);
         if (top != long.MaxValue && supportTop >= 8 && supportTop >= 4L * supportSecond) return contextual;
         return word.Length >= 5 && top / 8 >= second ? best : null;
+
+        void Rank(string candidate, long score, int support)
+        {
+            if (score > top) { second = top; top = score; best = candidate; }
+            else second = Math.Max(second, score);
+            if (support > supportTop)
+            {
+                supportSecond = supportTop;
+                supportTop = support;
+                contextual = candidate;
+            }
+            else supportSecond = Math.Max(supportSecond, support);
+        }
 
         void AddCandidate(ReadOnlySpan<char> value, int weight)
         {
             if (personal.Count != 0 && personal.GetAlternateLookup<ReadOnlySpan<char>>().Contains(value))
             {
-                candidates[value.ToString()] = (long.MaxValue, 0);
+                Rank(value.ToString(), long.MaxValue, 0);
                 return;
             }
             int count = words.Frequency(value);
@@ -345,7 +348,7 @@ internal sealed partial class TextRules
             string candidate = value.ToString();
             if (!IsVerified(words, candidate, language)) return;
             long score = count >= 450 ? (long)weight * count : 0;
-            candidates[candidate] = (Math.Max(candidates.GetValueOrDefault(candidate).Score, score), support);
+            Rank(candidate, score, support);
         }
     }
 }

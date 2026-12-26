@@ -23,11 +23,11 @@ public partial class App : Application
         try
         {
 #if DEBUG
-            if (e.Args is [var test, var reportFile] && test is "--verify-notepad" or "--verify-chrome" &&
+            if (e.Args is [var editorCase, var reportFile] && editorCase is "--verify-notepad" or "--verify-chrome" &&
                 Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
             {
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                Shutdown(await new Verification(new TextRules()).VerifyDesktopEditor(reportFile, test == "--verify-chrome"));
+                Shutdown(await new Verification(new TextRules()).VerifyDesktopEditor(reportFile, editorCase == "--verify-chrome"));
                 return;
             }
             if (e.Args is ["--verify-updater", var updaterReport])

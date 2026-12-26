@@ -253,11 +253,9 @@ internal sealed partial class TextRules
         return pronoun && support >= 8 && contentRight && rightSupport >= 8 && ownRight == 0;
     }
 
-    private string? FixCapsLock(string word, string normalized, WordLexicon lexicon, Alphabet source)
+    private static string? FixCapsLock(string word, string normalized, WordLexicon lexicon)
     {
         if (word.Length < 3 || word.Any(ch => !char.IsLetter(ch))) return null;
-        if (personal.Contains(normalized) || names.Contains(normalized)) return null;
-        if (!IsVerified(lexicon, normalized, source)) return null;
         bool inverted = char.IsLower(word[0]) && word.Skip(1).All(char.IsUpper);
         if (inverted) return char.ToUpperInvariant(normalized[0]) + normalized[1..];
         if (word.Length >= 5 && word.All(char.IsUpper) && lexicon.Frequency(normalized) >= 100)
@@ -267,13 +265,11 @@ internal sealed partial class TextRules
 
     private (string? First, string? Second) CloseEdits(string word, Alphabet language, WordLexicon lexicon)
     {
-        var candidates = new Dictionary<string, long>(StringComparer.Ordinal);
+        long top = 0, second = 0;
+        string? firstWord = null, secondWord = null;
         VisitEdits(word, language, Consider);
-        var best = candidates.OrderByDescending(pair => pair.Value).Take(2).ToArray();
-        if (best.Length < 2 || best[0].Value <= 0 || best[1].Value <= 0) return (null, null);
-        if (best[0].Value / 8 >= best[1].Value) return (null, null);
-        if (best[0].Value < 2 * best[1].Value) return (null, null);
-        return (best[0].Key, best[1].Key);
+        if (second == 0 || top / 8 >= second || top < 2 * second) return (null, null);
+        return (firstWord, secondWord);
 
         void Consider(ReadOnlySpan<char> value, int weight)
         {
@@ -283,7 +279,12 @@ internal sealed partial class TextRules
             string candidate = value.ToString();
             if (personal.Contains(candidate) || names.Contains(candidate) || !IsVerified(lexicon, candidate, language)) return;
             long score = (long)weight * count;
-            candidates[candidate] = Math.Max(candidates.GetValueOrDefault(candidate), score);
+            if (score > top)
+            {
+                (second, secondWord) = (top, firstWord);
+                (top, firstWord) = (score, candidate);
+            }
+            else if (score > second) (second, secondWord) = (score, candidate);
         }
     }
 

@@ -177,6 +177,21 @@ Get-Content -LiteralPath $verification
 
 Используются словоформы LibreOffice ru_RU и SCOWL US/UK, частоты FrequencyWords и однозначные английские исправления из codespell. Русские исправления и современная терминология хранятся в `src/KeyFlow/Data`. Источники и условия использования указаны в [NOTICE.txt](NOTICE.txt).
 
+Встроено 3 224 678 русских и 193 226 английских форм. В это число входят дополнительные индексы OpenCorpora, SCOWL CA/AU и Princeton WordNet. Они защищают редкие слова от ошибочной замены. Слог не предлагает эти формы как исправления только на основании их присутствия в дополнительном индексе.
+
+Для пересборки дополнительных индексов после обновления основных словарей выполните из корня проекта следующие команды. В установленном приложении Python и сеть для поиска слов не нужны.
+
+```powershell
+python -m pip install --target dist/lex-tools dawg2-python==0.9.0 pymorphy3-dicts-ru==2.4.417150.4580142
+$env:PYTHONPATH = (Resolve-Path dist/lex-tools).Path
+foreach ($region in 'CA','AU') {
+    Invoke-WebRequest "https://raw.githubusercontent.com/en-wl/wordlist-diff/rel-2026.02.25/en_${region}-large.txt" -OutFile "dist/$region.txt"
+}
+Invoke-WebRequest https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip -OutFile dist/wordnet.zip
+python tools/build_extra.py
+dotnet run -c Release --project tests/Slog.Core.Tests
+```
+
 Для обновления данных скачайте `ru_RU.dic` и `ru_RU.aff` в папку загрузок под именами `ru.dic`, `ru.aff`. Из SCOWL возьмите `en_US-large.txt` и `en_GB-large.txt` как `us.txt`, `gb.txt`. Сохраните `en_full.txt`, `ru_full.txt` из FrequencyWords как `freq-en.txt`, `freq-ru.txt`, и `dictionary.txt` из codespell как `codespell.txt`. Команда генерации встроенных словарей использует локальные файлы.
 
 ```powershell
