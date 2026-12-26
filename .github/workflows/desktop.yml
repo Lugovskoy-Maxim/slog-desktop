@@ -75,15 +75,19 @@ jobs:
             if ($command -ne ('"' + $exe + '" --background')) { throw "Wrong autostart target $command" }
             $programs = [Environment]::GetFolderPath('Programs')
             $shortcut = Join-Path $programs 'Слог.lnk'
-            $shell = New-Object -ComObject WScript.Shell
-            $target = if (Test-Path -LiteralPath $shortcut) { $shell.CreateShortcut($shortcut).TargetPath }
-            if ($target -ne $exe) {
-              Get-ChildItem -LiteralPath $programs -Filter '*.lnk' | ForEach-Object {
-                Write-Host "$($_.Name) -> $($shell.CreateShortcut($_.FullName).TargetPath)"
-              }
-              Select-String -Path dist/setup.log -Pattern 'ShortcutCreate|ProgramMenuFolder|Shortcut:|CreateShortcuts'
-              throw "Expected $shortcut -> $exe, found '$target'"
-            }
+            if (!(Test-Path -LiteralPath $shortcut)) { throw "Missing $shortcut" }
+            if (Get-Process Slog -ErrorAction SilentlyContinue) { throw 'Unexpected running Slog before launch' }
+            Start-Process -FilePath $shortcut -WindowStyle Hidden
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app = Get-Process Slog -ErrorAction SilentlyContinue | Where-Object Path -EQ $exe | Select-Object -First 1
+            } until ($app -or [DateTime]::UtcNow -gt $deadline)
+            if (!$app) { throw "Shortcut did not launch $exe" }
+            if ($app.WaitForExit(3000)) { throw "Slog exited early with code $($app.ExitCode)" }
+            Write-Host "Verified Start menu launch: $shortcut -> $($app.Path)"
+            Start-Process -FilePath $exe -ArgumentList '--exit' -WindowStyle Hidden
+            if (!$app.WaitForExit(30000)) { throw 'Slog did not close on request' }
             if (Test-Path $legacy) { throw 'Legacy executable left behind' }
             Invoke-Setup /x dist\check.msi
             if ((Test-Path $exe) -or (Test-Path $shortcut) -or (Get-ItemPropertyValue $runKey Slog -ErrorAction SilentlyContinue)) {
