@@ -227,7 +227,7 @@ public partial class MainWindow : Window
     {
         Demo.Focus();
         if (demoEdit is not { } edit) return;
-        Demo.Select(edit.Start + edit.After.Length, 0);
+        Demo.Select(Math.Max(Demo.CaretIndex, edit.Start + edit.After.Length), 0);
         UndoDemo();
     }
 
@@ -240,7 +240,7 @@ public partial class MainWindow : Window
         UndoDemoButton.Visibility = undo ? Visibility.Visible : Visibility.Collapsed;
         DemoFeedback.Text = message ?? (demoEdit is { } edit
             ? $"{edit.Before.TrimEnd()} → {edit.After.TrimEnd()}"
-            : "Пробел после слова запускает проверку.");
+            : "Нажмите пробел или Ctrl + Enter для проверки.");
     }
 
     private void RunDemo(object sender, RoutedEventArgs e)
@@ -266,6 +266,12 @@ public partial class MainWindow : Window
 
     private void DemoKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            RunDemo(sender, e);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None && CorrectDemoWord())
             e.Handled = true;
     }
@@ -325,7 +331,7 @@ public partial class MainWindow : Window
         RefreshDemoFeedback();
         bool switched = focus.Process != Environment.ProcessId || Win32.SwitchLayout(focus, result.Layout);
         SetStatus(switched
-            ? $"Исправлено «{original}» → «{result.Text}»."
+            ? $"Отмена замены — {settings.Shortcuts[ActionId.Undo]}."
             : $"Исправлено «{original}» → «{result.Text}». Раскладка не переключилась: добавьте русскую и английскую раскладки Windows.");
         return true;
     }

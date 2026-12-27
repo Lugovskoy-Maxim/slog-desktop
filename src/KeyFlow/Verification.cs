@@ -495,7 +495,12 @@ internal sealed class Verification(TextRules rules)
         using (var drawing = preview.RenderOpen())
         {
             drawing.DrawRectangle(window.Background, null, bounds);
-            drawing.DrawRectangle(new VisualBrush(surface), null, bounds);
+            // Exclude off-screen ScrollViewer content from the preview scale.
+            drawing.DrawRectangle(new VisualBrush(surface)
+            {
+                ViewboxUnits = BrushMappingMode.Absolute,
+                Viewbox = bounds
+            }, null, bounds);
         }
         image.Render(preview);
         var encoder = new PngBitmapEncoder();
