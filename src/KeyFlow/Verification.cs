@@ -112,6 +112,10 @@ internal sealed class Verification(TextRules rules)
             window.Demo.CaretIndex = window.Demo.Text.Length;
             Check("undo preserves the rest of the sentence", window.UndoDemo() && window.Demo.Text == "Z хочу чтобы ты все исправил");
             Check("edit can only be undone once", !window.UndoDemo());
+            window.Demo.Text = "z не понимаю";
+            window.Demo.CaretIndex = window.Demo.Text.Length;
+            Check("pasted mixed sentence", window.CorrectDemoWord() && window.Demo.Text == "я не понимаю ");
+            Check("undo mixed sentence", window.UndoDemo() && window.Demo.Text == "z не понимаю ");
         }
         finally { window.AllowClose(); window.Close(); }
         File.WriteAllLines(path, report);
@@ -121,11 +125,18 @@ internal sealed class Verification(TextRules rules)
     public void RenderPreview(string path)
     {
         var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "Slog-preview", Guid.NewGuid().ToString("N")));
+        store.Save(new Preferences());
         var window = new MainWindow(rules, store, testInput: true) { ShowActivated = false };
         window.Show();
-        window.StatusText.Text = "Локальная языковая модель включена.";
-        window.UpdateLayout();
-        try { Capture(window, path); }
+        try
+        {
+            foreach (bool dark in new[] { false, true })
+            {
+                window.Paint(dark);
+                window.UpdateLayout();
+                Capture(window, dark ? Path.ChangeExtension(path, "dark.png") : path);
+            }
+        }
         finally { window.AllowClose(); window.Close(); }
     }
 

@@ -1,20 +1,26 @@
 <Window x:Class="KeyFlow.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Слог" Icon="Data/KeyFlow.ico" Width="1040" Height="900" MinWidth="840" MinHeight="700"
+        Title="Слог" Icon="Data/KeyFlow.ico" Width="1020" Height="890" MinWidth="840" MinHeight="700"
         Background="{DynamicResource Canvas}" WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI Variable Text, Segoe UI, Noto Sans, DejaVu Sans, Global User Interface" Foreground="{DynamicResource Ink}"
         UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
-        <SolidColorBrush x:Key="Accent" Color="#1264BA" />
-        <SolidColorBrush x:Key="LinkInk" Color="#1264BA" />
+        <SolidColorBrush x:Key="Accent" Color="#0068D9" />
+        <SolidColorBrush x:Key="LinkInk" Color="#0068D9" />
         <SolidColorBrush x:Key="Ink" Color="#1C1C1E" />
         <SolidColorBrush x:Key="Muted" Color="#59677B" />
         <SolidColorBrush x:Key="Stroke" Color="#E5E5EA" />
         <SolidColorBrush x:Key="Canvas" Color="#F2F2F7" />
         <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF" />
         <SolidColorBrush x:Key="Field" Color="#F2F2F7" />
-        <SolidColorBrush x:Key="NavOn" Color="#E7F3FF" />
+        <SolidColorBrush x:Key="NavOn" Color="#086FE7" />
+        <SolidColorBrush x:Key="Sidebar" Color="#E9EBF1" />
+        <SolidColorBrush x:Key="Hover" Color="#12000000" />
+        <SolidColorBrush x:Key="SwitchOn" Color="#30B957" />
+        <SolidColorBrush x:Key="SwitchOff" Color="#C7C7CC" />
+        <Color x:Key="HeroStart">#E4EDFF</Color>
+        <Color x:Key="HeroEnd">#EEEBFF</Color>
         <Style TargetType="TextBlock">
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
@@ -26,13 +32,13 @@
             <Setter Property="Margin" Value="2,0,0,4" />
         </Style>
         <Style x:Key="Caption" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="{DynamicResource Muted}" />
             <Setter Property="LineHeight" Value="20" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
         <Style x:Key="Section" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontSize" Value="15" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="0,0,0,12" />
         </Style>
@@ -40,7 +46,7 @@
             <Setter Property="Background" Value="{DynamicResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="CornerRadius" Value="13" />
             <Setter Property="Padding" Value="18" />
             <Setter Property="Margin" Value="0,0,0,14" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -48,24 +54,24 @@
         <Style x:Key="Nav" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontSize" Value="14" />
             <Setter Property="Margin" Value="0,1" />
-            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="Padding" Value="9,6" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
                             <ContentPresenter VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Field}" />
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Hover}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Row" Property="Background" Value="{DynamicResource NavOn}" />
-                                <Setter Property="Foreground" Value="{DynamicResource LinkInk}" />
+                                <Setter Property="Foreground" Value="White" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
@@ -78,20 +84,20 @@
             </Setter>
         </Style>
         <Style TargetType="Button">
-            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Padding" Value="14,6" />
             <Setter Property="Background" Value="{DynamicResource Field}" />
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
-            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="MinHeight" Value="32" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="ButtonFrame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                                BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -105,28 +111,28 @@
             </Setter>
         </Style>
         <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource Accent}" />
+            <Setter Property="Background" Value="{DynamicResource Accent}" />
             <Setter Property="Foreground" Value="White" />
-            <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
         </Style>
         <Style TargetType="CheckBox">
-            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontSize" Value="14" />
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
-            <Setter Property="Margin" Value="0,0,0,12" />
-            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="MinHeight" Value="37" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Grid>
+                        <Grid Background="Transparent">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
-                            <Border x:Name="Track" Grid.Column="1" Width="48" Height="28" CornerRadius="14" Background="#E5E5EA" Margin="16,0,0,0">
-                                <Ellipse x:Name="Thumb" Width="24" Height="24" Fill="White" HorizontalAlignment="Left" Margin="2,0,0,0">
+                            <Border x:Name="Track" Grid.Column="1" Width="36" Height="21" CornerRadius="11" Background="{DynamicResource SwitchOff}" Margin="16,0,0,0">
+                                <Ellipse x:Name="Thumb" Width="17" Height="17" Fill="White" HorizontalAlignment="Left" Margin="2,0,0,0">
                                     <Ellipse.Effect>
                                         <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.18" />
                                     </Ellipse.Effect>
@@ -135,7 +141,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource LinkInk}" />
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource SwitchOn}" />
                                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
                                 <Setter TargetName="Thumb" Property="Margin" Value="0,0,2,0" />
                             </Trigger>
@@ -156,10 +162,10 @@
             </Setter>
         </Style>
         <Style TargetType="TextBox">
-            <Setter Property="FontSize" Value="15" />
-            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Padding" Value="10,8" />
             <Setter Property="BorderBrush" Value="{DynamicResource Stroke}" />
-            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+            <Setter Property="Background" Value="{DynamicResource Field}" />
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="CaretBrush" Value="{DynamicResource LinkInk}" />
             <Setter Property="SelectionBrush" Value="#B7D9F8" />
@@ -170,7 +176,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
                         <Border x:Name="Field" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="16" SnapsToDevicePixels="True">
+                                BorderThickness="1" CornerRadius="9" SnapsToDevicePixels="True">
                             <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -185,27 +191,131 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="GroupTitle" TargetType="TextBlock" BasedOn="{StaticResource Section}">
+            <Setter Property="Margin" Value="3,0,0,7" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+        <Style x:Key="PageScroll" TargetType="ScrollBar">
+            <Setter Property="Width" Value="10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                            <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0"/></Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border Background="{DynamicResource Muted}" CornerRadius="3" Margin="2,3" Opacity=".45"/>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0"/></Track.IncreaseRepeatButton>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Rule" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Stroke}" />
+            <Setter Property="Height" Value="1" />
+        </Style>
+        <Style x:Key="Tile" TargetType="Border">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+        </Style>
+        <Style x:Key="Symbol" TargetType="Path">
+            <Setter Property="Stroke" Value="White" />
+            <Setter Property="StrokeThickness" Value="1.5" />
+            <Setter Property="StrokeLineJoin" Value="Round" />
+            <Setter Property="StrokeStartLineCap" Value="Round" />
+            <Setter Property="StrokeEndLineCap" Value="Round" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Stretch" Value="Uniform" />
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="16" />
+        </Style>
     </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="MenuWidth" Width="236" />
+            <ColumnDefinition x:Name="MenuWidth" Width="218" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <Border x:Name="Navigation" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,1,0" Padding="16,22,14,16">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,28">
-                    <Image Source="Data/KeyFlow.ico" Width="34" Height="34" Margin="0,0,10,0" />
-                    <TextBlock Text="Слог" Foreground="{DynamicResource Ink}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <Border x:Name="Navigation" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,1,0" Padding="12,24,12,16">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="9,0,0,27">
+                    <Border Width="44" Height="44" CornerRadius="12" Margin="0,0,11,0">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0.6,1">
+                                <GradientStop Color="#66C3FF" Offset="0"/>
+                                <GradientStop Color="#1267F4" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Grid>
+                            <Path Fill="White" Data="M4,1 H22 Q26,1 26,5 V15 Q26,19 22,19 H11 L5,24 V19 H4 Q0,19 0,15 V5 Q0,1 4,1Z" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Path Stroke="#2879EF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M0,0 H14 M0,5 H9" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,4"/>
+                        </Grid>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Слог" FontSize="20" FontWeight="SemiBold" />
+                        <TextBlock Text="Русский  ·  English" FontSize="12" Foreground="{DynamicResource Muted}" />
+                    </StackPanel>
                 </StackPanel>
-                <TextBlock DockPanel.Dock="Bottom" Text="Русский  ·  English" Foreground="{DynamicResource Muted}" FontSize="13" Margin="12,16,0,4" />
+                <StackPanel DockPanel.Dock="Bottom" Margin="10,0,10,4">
+                    <TextBlock Text="Отмена замены" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,6"/>
+                    <Border CornerRadius="6" Padding="9,4" HorizontalAlignment="Left" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource Stroke}" BorderThickness="1">
+                        <TextBlock x:Name="UndoHint" FontSize="12" FontWeight="SemiBold"/>
+                    </Border>
+                </StackPanel>
                 <StackPanel>
-                    <RadioButton Style="{StaticResource Nav}" Content="Обзор" Tag="Overview" Click="Navigate" IsChecked="True" GroupName="Main" />
-                    <RadioButton Style="{StaticResource Nav}" Content="Словари" Tag="Dictionaries" Click="Navigate" GroupName="Main" />
-                    <RadioButton Style="{StaticResource Nav}" Content="Автозамены" Tag="Replacements" Click="Navigate" GroupName="Main" />
-                    <RadioButton Style="{StaticResource Nav}" Content="Горячие клавиши" Tag="Shortcuts" Click="Navigate" GroupName="Main" />
-                    <RadioButton Style="{StaticResource Nav}" Content="Исключения" Tag="Exclusions" Click="Navigate" GroupName="Main" />
-                    <RadioButton Style="{StaticResource Nav}" Content="Лицензия" Tag="License" Click="Navigate" GroupName="Main" />
-                    <RadioButton x:Name="UpdateNav" Style="{StaticResource Nav}" Content="Обновления" Tag="Updates" Click="Navigate" GroupName="Main" />
+                    <TextBlock Text="Настройки" Margin="10,0,0,6" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" />
+                    <RadioButton IsChecked="True" Style="{StaticResource Nav}" AutomationProperties.Name="Обзор" Tag="Overview" Click="Navigate" GroupName="Main">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Tile}" Background="#1385FB"><Path Style="{StaticResource Symbol}" Data="M1,1 H7 V7 H1Z M11,1 H17 V7 H11Z M1,11 H7 V17 H1Z M11,11 H17 V17 H11Z"/></Border>
+                            <TextBlock Text="Обзор" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Nav}" AutomationProperties.Name="Словари" Tag="Dictionaries" Click="Navigate" GroupName="Main">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Tile}" Background="#FF902A"><Path Style="{StaticResource Symbol}" Data="M9,4 Q5,1 1,3 V15 Q5,13 9,16 Q13,13 17,15 V3 Q13,1 9,4 V16"/></Border>
+                            <TextBlock Text="Словари" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Nav}" AutomationProperties.Name="Автозамены" Tag="Replacements" Click="Navigate" GroupName="Main">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Tile}" Background="#31B767"><Path Style="{StaticResource Symbol}" Data="M1,5 H17 L13,1 M17,5 L13,9 M17,13 H1 L5,9 M1,13 L5,17"/></Border>
+                            <TextBlock Text="Автозамены" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Nav}" AutomationProperties.Name="Горячие клавиши" Tag="Shortcuts" Click="Navigate" GroupName="Main">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Tile}" Background="#8C66E9"><Path Style="{StaticResource Symbol}" Data="M6,6 V3 A3,3 0 1 0 3,6 H15 A3,3 0 1 0 12,3 V15 A3,3 0 1 0 15,12 H3 A3,3 0 1 0 6,15 Z"/></Border>
+                            <TextBlock Text="Горячие клавиши" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Nav}" AutomationProperties.Name="Исключения" Tag="Exclusions" Click="Navigate" GroupName="Main">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Tile}" Background="#F75754"><Path Style="{StaticResource Symbol}" Data="M1,9 A8,8 0 1 0 17,9 A8,8 0 1 0 1,9 M5,9 H13"/></Border>
+                            <TextBlock Text="Исключения" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <TextBlock Text="Приложение" Margin="10,23,0,6" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" />
+                    <RadioButton Style="{StaticResource Nav}" AutomationProperties.Name="Лицензия" Tag="License" Click="Navigate" GroupName="Main">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Tile}" Background="#8290A4"><Path Style="{StaticResource Symbol}" Data="M1,3 H17 V15 H1Z M1,7 H17 M4,12 H8"/></Border>
+                            <TextBlock Text="Лицензия" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="UpdateNav" Style="{StaticResource Nav}" AutomationProperties.Name="Обновления" Tag="Updates" Click="Navigate" GroupName="Main">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource Tile}" Background="#1CA7C4"><Path Style="{StaticResource Symbol}" Data="M16,7 A7,7 0 1 0 16,12 M16,2 V7 H11"/></Border>
+                            <TextBlock Text="Обновления" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -215,7 +325,10 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <ScrollViewer x:Name="Pages" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="{DynamicResource Canvas}">
-                <Grid Margin="32,26,36,12">
+                <ScrollViewer.Resources>
+                    <Style TargetType="ScrollBar" BasedOn="{StaticResource PageScroll}"/>
+                </ScrollViewer.Resources>
+                <Grid Margin="30,22,30,6" MaxWidth="890">
                     <StackPanel x:Name="Wizard" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource Title}" Text="Первый запуск" />
                         <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18" Text="Слог готов исправлять ввод. Три вещи стоит проверить один раз." />
@@ -240,47 +353,101 @@
                         <Button Content="Начать" Style="{StaticResource Primary}" Click="FinishWizard" HorizontalAlignment="Left" />
                     </StackPanel>
                     <StackPanel x:Name="Overview">
-                        <TextBlock Style="{StaticResource Title}" Text="Исправление ввода" />
-                        <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18" Text="Автоматическая смена раскладки и исправление текста в Windows." />
-                        <Border Style="{StaticResource Card}" Background="{DynamicResource NavOn}" BorderBrush="{DynamicResource Stroke}">
+                        <DockPanel Margin="0,0,0,15">
+                            <Button x:Name="ToggleButton" DockPanel.Dock="Right" Click="Toggle" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,15,0">
+                                <Ellipse x:Name="RunIndicator" Width="8" Height="8" Margin="0,1,7,0" />
+                                <TextBlock x:Name="RunState" FontSize="13" FontWeight="SemiBold" ToolTip="{Binding Text,ElementName=RunDescription}" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Title}" Text="Ввод текста" Margin="1,0,0,0" />
+                        </DockPanel>
+                        <TextBlock x:Name="RunDescription" Style="{StaticResource Caption}" Margin="2,0,0,12" />
+                        <Border Style="{StaticResource Card}" BorderThickness="0" Padding="18,15" Margin="0,0,0,17">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.65">
+                                    <GradientStop Color="{DynamicResource HeroStart}" Offset="0"/>
+                                    <GradientStop Color="{DynamicResource HeroEnd}" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Ellipse x:Name="RunIndicator" Width="10" Height="10" Margin="0,0,9,0" />
-                                        <TextBlock x:Name="RunState" FontSize="18" FontWeight="SemiBold" />
-                                    </StackPanel>
-                                    <TextBlock x:Name="RunDescription" Style="{StaticResource Caption}" Margin="0,4,16,0" Foreground="{DynamicResource Ink}" />
-                                    <TextBlock x:Name="UndoHint" Style="{StaticResource Caption}" Margin="0,2,16,0" />
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock FontWeight="SemiBold" Text="Проверка раскладки" FontSize="17" />
+                                    <TextBlock Text="Введите ghbdtn и нажмите пробел." Style="{StaticResource Caption}" Margin="0,3,0,11" />
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="Проверить" AutomationProperties.Name="Проверить текст или пример" AutomationProperties.AutomationId="KeyFlowDemoRun" Click="RunDemo" Margin="8,0,0,0" VerticalAlignment="Center" MinHeight="38" Style="{StaticResource Primary}" />
+                                        <Grid>
+                                            <TextBox x:Name="Demo" AutomationProperties.AutomationId="KeyFlowDemo" AutomationProperties.Name="Поле проверки Слога" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource Stroke}" MinHeight="38" MaxHeight="110" />
+                                            <TextBlock IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" FontSize="14" Text="Попробуйте здесь" Foreground="{DynamicResource Muted}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Text,ElementName=Demo}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                    </DockPanel>
                                 </StackPanel>
-                                <Button x:Name="ToggleButton" Grid.Column="1" Style="{StaticResource Primary}" Click="Toggle" VerticalAlignment="Center" />
+                                <Viewbox Grid.Column="1" Width="154" Height="92" Margin="18,0,0,0" IsHitTestVisible="False">
+                                    <Canvas Width="160" Height="96">
+                                        <Border Canvas.Left="9" Canvas.Top="12" Width="70" Height="72" CornerRadius="16" Background="#B1C0E0" RenderTransformOrigin=".5,.5">
+                                            <Border.RenderTransform><RotateTransform Angle="-11"/></Border.RenderTransform>
+                                            <Border Background="#FAFCFF" CornerRadius="16" Margin="0,0,0,5">
+                                                <TextBlock Text="A" Foreground="#3B589A" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </Border>
+                                        <Border Canvas.Left="74" Canvas.Top="18" Width="70" Height="72" CornerRadius="16" Background="#1B51BA" RenderTransformOrigin=".5,.5">
+                                            <Border.RenderTransform><RotateTransform Angle="10"/></Border.RenderTransform>
+                                            <Border CornerRadius="16" Margin="0,0,0,5">
+                                                <Border.Background>
+                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                        <GradientStop Color="#66B9FF" Offset="0"/><GradientStop Color="#2469F1" Offset="1"/>
+                                                    </LinearGradientBrush>
+                                                </Border.Background>
+                                                <TextBlock Text="Я" Foreground="White" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </Border>
+                                    </Canvas>
+                                </Viewbox>
                             </Grid>
                         </Border>
-                        <Border Style="{StaticResource Card}">
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="Раскладка и правописание" />
+                        <Border Style="{StaticResource Card}" Padding="16,2">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Section}" Text="Автоматические действия" />
-                                <CheckBox x:Name="AutoLayout" Content="Менять раскладку слова после пробела" Click="OptionsChanged" />
-                                <CheckBox x:Name="FixShift" Content="Исправлять две заглавные буквы в начале слова" Click="OptionsChanged" />
-                                <CheckBox x:Name="FixCapsLock" Content="Исправлять случайный Caps Lock" Click="OptionsChanged" />
-                                <CheckBox x:Name="FixDoubleSpace" Content="Убирать двойной пробел" Click="OptionsChanged" />
-                                <CheckBox x:Name="AutoTypos" Content="Исправлять однозначные опечатки по словарям" Click="OptionsChanged" />
-                                <CheckBox x:Name="PhraseLayout" Content="Исправлять всю фразу в чужой раскладке" Click="OptionsChanged" />
-                                <CheckBox x:Name="RussianTypography" Content="Русские кавычки и тире" Click="OptionsChanged" />
-                                <CheckBox x:Name="OfferChoices" Content="При низкой уверенности предлагать два варианта" Click="OptionsChanged" />
-                                <CheckBox x:Name="SignalReplacements" Content="Короткий сигнал при замене" Click="OptionsChanged" />
-                                <CheckBox x:Name="ShowCaretBadge" Content="Показывать RU/EN у курсора" Click="OptionsChanged" />
-                                <CheckBox x:Name="ContextTypos" Content="Учитывать предыдущее слово при исправлении опечаток" Click="OptionsChanged" />
-                                <CheckBox x:Name="Expand" Content="Подставлять символы и фразы после пробела" Click="OptionsChanged" Margin="0" />
+                                <CheckBox x:Name="AutoLayout" Content="Менять раскладку после пробела" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="PhraseLayout" Content="Исправлять раскладку всей фразы" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="AutoTypos" Content="Исправлять опечатки по словарю" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="ContextTypos" Content="Учитывать предыдущее слово" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="OfferChoices" Content="Предлагать варианты при неоднозначной опечатке" Click="OptionsChanged" />
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource Card}">
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="Оформление текста" />
+                        <Border Style="{StaticResource Card}" Padding="16,2">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Section}" Text="Попробуйте здесь" />
-                                <Border Background="{DynamicResource Field}" CornerRadius="16" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,80,12">
-                                    <TextBlock Style="{StaticResource Caption}" Foreground="{DynamicResource Ink}" Text="Введите или вставьте ghbdtn и нажмите пробел." />
-                                </Border>
-                                <TextBox x:Name="Demo" AutomationProperties.AutomationId="KeyFlowDemo" AutomationProperties.Name="Поле проверки Слога" MinHeight="52" MaxHeight="160" />
-                                <Button Content="Проверить на примере" AutomationProperties.AutomationId="KeyFlowDemoRun" Click="RunDemo" Margin="0,12,0,0" HorizontalAlignment="Left" Style="{StaticResource Primary}" />
+                                <CheckBox x:Name="FixShift" Content="Исправлять две заглавные буквы в начале слова" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="FixCapsLock" Content="Исправлять случайный Caps Lock" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="FixDoubleSpace" Content="Убирать двойные пробелы" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="RussianTypography" Content="Использовать «ёлочки» и длинное тире" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="Expand" Content="Заменять сокращения после пробела" Click="OptionsChanged" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="Индикация" />
+                        <Border Style="{StaticResource Card}" Padding="16,2">
+                            <StackPanel>
+                                <CheckBox x:Name="ShowCaretBadge" Content="Показывать язык у курсора" Click="OptionsChanged" />
+                                <Border Style="{StaticResource Rule}" />
+                                <CheckBox x:Name="SignalReplacements" Content="Воспроизводить звук при замене" Click="OptionsChanged" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -292,14 +459,14 @@
                             <Border Style="{StaticResource Card}" Margin="0,0,7,14">
                                 <StackPanel>
                                     <TextBlock Text="Русский" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="RuCount" FontSize="26" FontWeight="SemiBold" Foreground="{StaticResource Accent}" Margin="0,4,0,2" />
+                                    <TextBlock x:Name="RuCount" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource LinkInk}" Margin="0,4,0,2" />
                                     <TextBlock x:Name="RuCorrections" Style="{StaticResource Caption}" />
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Card}" Margin="7,0,0,14">
                                 <StackPanel>
                                     <TextBlock Text="Английский" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="EnCount" FontSize="26" FontWeight="SemiBold" Foreground="{StaticResource Accent}" Margin="0,4,0,2" />
+                                    <TextBlock x:Name="EnCount" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource LinkInk}" Margin="0,4,0,2" />
                                     <TextBlock x:Name="EnCorrections" Style="{StaticResource Caption}" />
                                 </StackPanel>
                             </Border>
@@ -310,12 +477,12 @@
                                 <TextBlock Style="{StaticResource Section}" Text="Мои слова" />
                                 <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,10" Text="Добавьте имена и термины. Разделяйте их пробелами или переносами строк." />
                                 <TextBox x:Name="MyWords" AutomationProperties.Name="Пользовательский словарь" Height="205" />
-                                <DockPanel Margin="0,14,0,0" LastChildFill="False">
+                                <WrapPanel Margin="0,14,0,0">
                                     <Button Content="Импорт TXT" Click="ImportWords" Margin="0,0,8,0" />
                                     <Button Content="Экспорт TXT" Click="ExportWords" Margin="0,0,8,0" />
                                     <Button Content="Сохранить" Style="{StaticResource Primary}" Click="SaveWords" />
-                                    <TextBlock x:Name="WordsCount" Style="{StaticResource Caption}" DockPanel.Dock="Right" VerticalAlignment="Center" />
-                                </DockPanel>
+                                    <TextBlock x:Name="WordsCount" Style="{StaticResource Caption}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -326,7 +493,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Section}" Text="Правила замены" />
-                                <Border Background="{DynamicResource Field}" CornerRadius="16" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,40,12">
+                                <Border Background="{DynamicResource Field}" CornerRadius="9" Padding="14,10" HorizontalAlignment="Left" Margin="0,0,40,12">
                                     <TextBlock Style="{StaticResource Caption}" Foreground="{DynamicResource Ink}" Text="Одно правило на строку. Например, (c) = © или adr = Мой адрес." />
                                 </Border>
                                 <TextBox x:Name="ReplacementEditor" AutomationProperties.Name="Правила автозамены" Height="220" />
@@ -391,7 +558,7 @@
                                            AutomationProperties.LiveSetting="Polite" />
                                 <TextBlock x:Name="UpdateInfo" Style="{StaticResource Caption}" Margin="0,0,0,12"
                                            Text="Проверка ничего не скачивает и не показывает окно. Установка начинается только по кнопке." />
-                                <CheckBox x:Name="AutoCheckUpdates" Content="Автоматически проверять наличие новых версий" Click="OptionsChanged" />
+                                <CheckBox Margin="0,0,0,10" x:Name="AutoCheckUpdates" Content="Автоматически проверять наличие новых версий" Click="OptionsChanged" />
                                 <WrapPanel>
                                     <Button x:Name="CheckUpdate" Content="Проверить сейчас" Click="CheckForUpdate" Margin="0,0,8,5" />
                                     <Button x:Name="InstallUpdate" Content="Скачать и установить" Style="{StaticResource Primary}" Click="ApplyUpdate" Margin="0,0,8,5" />
@@ -402,7 +569,7 @@
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
-            <Border x:Name="StatusBar" Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Stroke}" Background="{DynamicResource CardBrush}" Padding="32,10">
+            <Border x:Name="StatusBar" Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Stroke}" Background="{DynamicResource CardBrush}" Padding="30,6">
                 <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" MinHeight="20" AutomationProperties.LiveSetting="Polite" />
             </Border>
         </Grid>

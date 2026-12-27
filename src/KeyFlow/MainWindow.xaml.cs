@@ -56,6 +56,7 @@ public partial class MainWindow : Window
         this.storage = storage;
         settings = LicenseGate.StartTrialIfNeeded(storage, storage.Load());
         InitializeComponent();
+        SourceInitialized += (_, _) => MatchTitleBar(appliedDark == true);
 
         input = new InputService(rules, settings, testInput);
         input.Status += SetStatus;
@@ -130,6 +131,7 @@ public partial class MainWindow : Window
 
     private void SelectPage(string? page)
     {
+        Pages.ScrollToTop();
         Wizard.Visibility = Visibility.Collapsed;
         foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, License, Updates })
             panel.Visibility = panel.Name == page ? Visibility.Visible : Visibility.Collapsed;
@@ -190,17 +192,17 @@ public partial class MainWindow : Window
 
     private void RunDemo(object sender, RoutedEventArgs e)
     {
-        if (!settings.Enabled || !settings.AutoLayout || DemoExcluded)
+        if (!settings.Enabled || DemoExcluded || (!settings.AutoLayout && string.IsNullOrWhiteSpace(Demo.Text)))
         {
             SetStatus("Для проверки включите Слог и автосмену раскладки. Проверьте исключения.");
             return;
         }
 
         Demo.Focus();
-        Demo.Text = "ghbdtn";
-        Demo.CaretIndex = Demo.Text.Length;
+        if (string.IsNullOrWhiteSpace(Demo.Text)) Demo.Text = "ghbdtn";
+        Demo.Select(Demo.Text.TrimEnd(' ').Length, 0);
         if (!CorrectDemoWord())
-            SetStatus("Автозамена пропущена. Проверьте, есть ли ghbdtn в списке «Мои слова».");
+            SetStatus("Для этого текста нет уверенного исправления.");
     }
 
     private void DemoKeyDown(object sender, KeyEventArgs e)
@@ -244,6 +246,13 @@ public partial class MainWindow : Window
                 original = Demo.Text[start..end];
             }
         }
+        if (rules.LeadingLayoutFix(Demo.Text, end, settings) is { } lead && lead.Start < start)
+        {
+            correction = (lead.Letter + Demo.Text[(lead.Start + 1)..start] + (correction?.Text ?? original),
+                correction?.Layout ?? Alphabet.Other);
+            start = lead.Start;
+            original = Demo.Text[start..end];
+        }
         if (correction is null && rules.LowConfidenceChoice(word, alphabet, settings, context) is { } choice)
         {
             ReplaceDemoText(start, end - start, word + " ");
@@ -251,7 +260,8 @@ public partial class MainWindow : Window
             return true;
         }
         if (correction is not { } result || result.Text == original) return false;
-        ReplaceDemoText(start, end - start, result.Text + " ");
+        int consume = end < Demo.Text.Length && Demo.Text[end] == ' ' ? 1 : 0;
+        ReplaceDemoText(start, end - start + consume, result.Text + " ");
         demoEdit = new(start, original + " ", result.Text + " ", focus.Alphabet, result.Layout);
         bool switched = focus.Process != Environment.ProcessId || Win32.SwitchLayout(focus, result.Layout);
         SetStatus(switched
@@ -515,12 +525,14 @@ public partial class MainWindow : Window
         string? blocked = input.HookWarning ?? LicenseGate.Evaluate(settings, DateTime.UtcNow).BlockMessage;
         bool active = settings.Enabled && blocked is null;
         RunState.Text = !settings.Enabled ? "Слог на паузе" : active ? "Слог активен" : "Ввод недоступен";
-        RunIndicator.Fill = active ? System.Windows.Media.Brushes.SeaGreen : System.Windows.Media.Brushes.DarkOrange;
+        if (active) RunIndicator.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "SwitchOn");
+        else RunIndicator.Fill = System.Windows.Media.Brushes.DarkOrange;
+        RunDescription.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         RunDescription.Text = !settings.Enabled ? "Возобновите, чтобы снова применять исправления." :
             blocked ?? "Исправления в поддерживаемых текстовых полях включены.";
         ToggleButton.Content = settings.Enabled ? "Приостановить" : "Возобновить";
         pauseItem.Text = (string)ToggleButton.Content;
-        UndoHint.Text = $"Отмена замены — {settings.Shortcuts[ActionId.Undo]}";
+        UndoHint.Text = settings.Shortcuts[ActionId.Undo].ToString();
         UpdateTrayText();
         AutoLayout.IsChecked = settings.AutoLayout;
         AutoTypos.IsChecked = settings.AutoTypos;
@@ -647,13 +659,13 @@ public partial class MainWindow : Window
         }
         else if (Navigation.Visibility != Visibility.Visible)
         {
-            MenuWidth.Width = new GridLength(236);
+            MenuWidth.Width = new GridLength(218);
             Navigation.Visibility = Visibility.Visible;
             Pages.Visibility = Visibility.Visible;
             MinWidth = 840;
             MinHeight = 700;
-            Width = 1040;
-            Height = 900;
+            Width = 1020;
+            Height = 890;
             ResizeMode = ResizeMode.CanResize;
         }
     }
@@ -673,16 +685,34 @@ public partial class MainWindow : Window
         Paint(dark);
     }
 
-    private void Paint(bool dark)
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
+
+    private void MatchTitleBar(bool dark)
     {
-        SetBrush("Canvas", dark ? "#1C1C1E" : "#F2F2F7");
-        SetBrush("CardBrush", dark ? "#2C2C2E" : "#FFFFFF");
-        SetBrush("Field", dark ? "#3A3A3C" : "#F2F2F7");
-        SetBrush("Ink", dark ? "#F2F2F7" : "#1C1C1E");
-        SetBrush("Stroke", dark ? "#3A3A3C" : "#E5E5EA");
-        SetBrush("NavOn", dark ? "#1A3A52" : "#E7F3FF");
-        SetBrush("LinkInk", dark ? "#85C7FF" : "#1264BA");
-        SetBrush("Muted", dark ? "#BBC6D6" : "#59677B");
+        nint handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (handle == 0) return;
+        int value = dark ? 1 : 0;
+        _ = DwmSetWindowAttribute(handle, 20, ref value, sizeof(int));
+    }
+
+    internal void Paint(bool dark)
+    {
+        MatchTitleBar(dark);
+        SetBrush("Canvas", dark ? "#1D1D20" : "#F6F6F9");
+        SetBrush("Sidebar", dark ? "#27272B" : "#EDEEF3");
+        SetBrush("CardBrush", dark ? "#2B2B2F" : "#FFFFFF");
+        SetBrush("Field", dark ? "#3B3B40" : "#F3F4F7");
+        SetBrush("Ink", dark ? "#F5F5F7" : "#1D1D20");
+        SetBrush("Stroke", dark ? "#404044" : "#E2E2E7");
+        SetBrush("NavOn", dark ? "#0B6ED5" : "#096BDE");
+        SetBrush("Hover", dark ? "#16FFFFFF" : "#10000000");
+        SetBrush("SwitchOn", dark ? "#30C65B" : "#2FBA56");
+        SetBrush("SwitchOff", dark ? "#606066" : "#B9BBC2");
+        SetBrush("LinkInk", dark ? "#68B5FF" : "#0063CD");
+        SetBrush("Muted", dark ? "#B7B7C1" : "#60616C");
+        Resources["HeroStart"] = System.Windows.Media.ColorConverter.ConvertFromString(dark ? "#21344D" : "#E1EFFF");
+        Resources["HeroEnd"] = System.Windows.Media.ColorConverter.ConvertFromString(dark ? "#33304A" : "#EBE7FF");
     }
 
     private void SetBrush(string key, string hex)

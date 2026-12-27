@@ -105,6 +105,32 @@ internal sealed partial class TextRules
         return target == Alphabet.English && key == "i" ? "I" : candidate;
     }
 
+    // Pasting a sentence skips the space event after its second word.
+    public (int Start, string Letter)? LeadingLayoutFix(string text, int end, Preferences preferences)
+    {
+        if (!preferences.AutoLayout || end < 5 || end > text.Length) return null;
+        var sentence = text.AsSpan(0, end).TrimEnd(" .!?…");
+        int start = sentence.Length;
+        while (start > 0 && sentence.Length - start < 384 && !".!?…\r\n".Contains(text[start - 1])) start--;
+        if (sentence.Length - start >= 384) return null;
+        while (start < sentence.Length && " \t«“".Contains(text[start])) start++;
+        if (start + 2 >= sentence.Length || text[start + 1] != ' ') return null;
+        var tail = sentence[(start + 2)..].TrimStart(' ');
+        int split = tail.IndexOf(' ');
+        if (split is < 2 or > 32) return null;
+        string second = tail[..split].ToString();
+        if (CorrectPrecedingLetter(text[start].ToString(), second, preferences) is not { } letter) return null;
+        var rest = tail[split..].TrimStart(' ');
+        int length = rest.IndexOfAny(" ,;:");
+        if (length < 0) length = rest.Length;
+        if (length is < 2 or > 32) return null;
+        string third = rest[..length].ToString();
+        var target = GetAlphabet(second);
+        if (target == Alphabet.Other || target != GetAlphabet(third)) return null;
+        var model = target == Alphabet.Russian ? ruContext : enContext;
+        return model.Support(Normalize(second), Normalize(third)) >= 3 ? (start, letter) : null;
+    }
+
     public (string Text, Alphabet Layout)? Correct(string token, Alphabet source, Preferences preferences, string previousWord = "")
     {
         if (preferences.Expand && expansions.TryGetValue(token, out string? expansion))

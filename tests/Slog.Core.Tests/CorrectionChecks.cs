@@ -9,6 +9,25 @@ internal static class CorrectionChecks
         CheckIndex("ru", failures);
         var clock = Stopwatch.StartNew();
         var rules = new TextRules();
+        var layout = new Preferences();
+        foreach (var (sentence, expected) in new (string, string?)[]
+        {
+            ("z не понимаю", "я не понимаю"), ("Z не понимаю!", "Я не понимаю!"),
+            ("Да. z  не понимаю почему", "Да. я  не понимаю почему"),
+            ("ось z не меняется", null), ("z axis value", null), ("z не. понимаю", null),
+            ("z не hello", null), ("z не понимаю. Новая фраза", null)
+        })
+        {
+            var fix = rules.LeadingLayoutFix(sentence, sentence.Length, layout);
+            string? actual = fix is { } f ? sentence[..f.Start] + f.Letter + sentence[(f.Start + 1)..] : null;
+            if (actual != expected) failures.Add($"sentence layout: {sentence} -> {actual}");
+        }
+        const string mixed = "z не понимаю";
+        rules.Configure(layout with { Words = "Z" });
+        if (rules.LeadingLayoutFix(mixed, mixed.Length, layout) != null) failures.Add("protected sentence initial");
+        rules.Configure(layout);
+        if (rules.LeadingLayoutFix(mixed, mixed.Length, layout with { AutoLayout = false }) != null)
+            failures.Add("layout disabled for sentence");
         Console.WriteLine($"Dictionary load: {clock.Elapsed.TotalMilliseconds:F1} ms");
         const string draft = "Слог  hello\r\ncan't";
         string library = string.Join("\r\n", Enumerable.Range(0, 10000).Select(i => $"k{i} = value{i}"));

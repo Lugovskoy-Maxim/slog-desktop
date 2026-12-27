@@ -307,7 +307,13 @@ internal sealed class SettingsWindow : Window
                 Row(ActionButton("Разрешения macOS", () => input?.RequestPermissions()),
                     ActionButton("Начать", () => { if (Save(settings with { WizardCompleted = true }, "Слог готов.")) ShowSection(0); }, true)))));
         view.Children.Add(Card(Group(Label("Попробуйте здесь", 16, Ink, true), Bubble("Введите ghbdtn или black teaa и нажмите пробел."),
-            demo, ActionButton("Проверить на примере", () => { demo.Text = "ghbdtn"; demo.CaretIndex = 6; demo.Focus(); CorrectDemo(); }, true))));
+            demo, ActionButton("Проверить", () =>
+            {
+                if (string.IsNullOrWhiteSpace(demo.Text)) demo.Text = "ghbdtn";
+                demo.Focus();
+                demo.SelectionStart = demo.SelectionEnd = demo.CaretIndex = demo.Text.TrimEnd(' ').Length;
+                CorrectDemo();
+            }, true))));
         return view;
     }
 
@@ -575,6 +581,12 @@ internal sealed class SettingsWindow : Window
                 token = text[start..end];
             }
         }
+        if (rules.LeadingLayoutFix(text, end, settings) is { } lead && lead.Start < start)
+        {
+            result = (lead.Letter + text[(lead.Start + 1)..start] + (result?.Text ?? token), result?.Layout ?? Alphabet.Other);
+            start = lead.Start;
+            token = text[start..end];
+        }
         if (result is null && rules.LowConfidenceChoice(token, TextRules.DominantAlphabet(token), settings, context) is { } choice)
         {
             ReplaceDemo(start, end - start, token + " ");
@@ -582,7 +594,8 @@ internal sealed class SettingsWindow : Window
             return true;
         }
         if (result is not { } correction || correction.Text == token) return false;
-        ReplaceDemo(start, end - start, correction.Text + " ");
+        int consume = end < text.Length && text[end] == ' ' ? 1 : 0;
+        ReplaceDemo(start, end - start + consume, correction.Text + " ");
         lastDemoEdit = (start, token + " ", correction.Text + " ");
         input?.SwitchLayout(correction.Layout);
         status.Text = $"Исправлено «{token}» → «{correction.Text}».";

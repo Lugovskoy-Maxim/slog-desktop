@@ -73,6 +73,14 @@ jobs:
             Get-Content "$case.txt"
             if ($process.ExitCode) { exit $process.ExitCode }
           }
+          $preview = Start-Process src/KeyFlow/bin/Debug/net10.0-windows/Slog.exe -ArgumentList '--render-preview','overview.png' -Wait -PassThru
+          if ($preview.ExitCode) { exit $preview.ExitCode }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: slog-appearance
+          path: overview*.png
+          if-no-files-found: error
       - name: Install and remove the per-user MSI on the disposable runner
         if: runner.os == 'Windows'
         shell: pwsh
