@@ -118,6 +118,7 @@ internal sealed class Verification(TextRules rules)
     public int VerifyDemo(string path)
     {
         var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "Slog-test", Guid.NewGuid().ToString("N")));
+        store.Save(new Preferences());
         var window = new MainWindow(rules, store, testInput: true) { ShowActivated = false };
         window.Show();
         try
@@ -133,6 +134,24 @@ internal sealed class Verification(TextRules rules)
             window.Demo.CaretIndex = window.Demo.Text.Length;
             Check("pasted mixed sentence", window.CorrectDemoWord() && window.Demo.Text == "я не понимаю ");
             Check("undo mixed sentence", window.UndoDemo() && window.Demo.Text == "z не понимаю ");
+            window.Demo.Clear();
+            var sample = window.DemoExamples.Children.OfType<Button>().Single(b => b.Content as string == "z не понимаю");
+            sample.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check("sample shows correction and undo", window.Demo.Text == "я не понимаю " &&
+                window.UndoDemoButton.IsVisible && !window.DemoExamples.IsVisible);
+            window.Width = 620;
+            window.UpdateLayout();
+            Check("narrow window preserves example and page", window.MenuWidth.ActualWidth == 68 &&
+                window.Overview.IsVisible && window.Demo.Text == "я не понимаю " && window.Demo.ActualWidth > 200);
+            window.UndoDemoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check("inline undo restores input", window.Demo.Text == "z не понимаю " && !window.UndoDemoButton.IsVisible);
+            window.Width = 1020;
+            window.UpdateLayout();
+            Check("expanded navigation preserves text", window.MenuWidth.ActualWidth == 218 && window.Demo.Text == "z не понимаю ");
+            window.ToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.CheckDemo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check("paused demo leaves text untouched", window.Demo.Text == "z не понимаю " &&
+                window.DemoFeedback.Text.Contains("Возобновите", StringComparison.Ordinal));
         }
         finally { window.AllowClose(); window.Close(); }
         File.WriteAllLines(path, report);
@@ -153,6 +172,13 @@ internal sealed class Verification(TextRules rules)
                 window.UpdateLayout();
                 Capture(window, dark ? Path.ChangeExtension(path, "dark.png") : path);
             }
+            window.Width = 620;
+            window.Height = 690;
+            window.Demo.Text = "z не понимаю";
+            window.Demo.CaretIndex = window.Demo.Text.Length;
+            window.CorrectDemoWord();
+            window.UpdateLayout();
+            Capture(window, Path.ChangeExtension(path, "narrow.png"));
         }
         finally { window.AllowClose(); window.Close(); }
     }

@@ -56,8 +56,8 @@ public partial class MainWindow : Window
         this.storage = storage;
         settings = LicenseGate.StartTrialIfNeeded(storage, storage.Load());
         InitializeComponent();
-        SetDensity(Height);
-        SizeChanged += (_, e) => { if (e.HeightChanged) SetDensity(e.NewSize.Height); };
+        AdaptLayout(Width, Height);
+        SizeChanged += (_, e) => AdaptLayout(e.NewSize.Width, e.NewSize.Height);
         SourceInitialized += (_, _) => MatchTitleBar(appliedDark == true);
 
         input = new InputService(rules, settings, testInput);
@@ -72,6 +72,7 @@ public partial class MainWindow : Window
         {
             if (demoEdit is { } edit && (edit.Start > Demo.Text.Length ||
                 !Demo.Text.AsSpan(edit.Start).StartsWith(edit.After, StringComparison.Ordinal))) demoEdit = null;
+            RefreshDemoFeedback();
         };
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("KeyFlow.Data.KeyFlow.ico")!;
         using var embedded = new Icon(stream);
@@ -124,8 +125,23 @@ public partial class MainWindow : Window
         if (!settings.WizardCompleted) ShowWizard();
     }
 
-    private void SetDensity(double height)
+    private void AdaptLayout(double width, double height)
     {
+        bool narrow = width < 840;
+        if (!settings.CompactMode) MenuWidth.Width = new GridLength(narrow ? 68 : 218);
+        var details = narrow ? Visibility.Collapsed : Visibility.Visible;
+        if (!Equals(Resources["NavDetails"], details))
+        {
+            Resources["NavDetails"] = details;
+            Resources["SidebarInset"] = narrow ? new Thickness(10, 20, 10, 12) : new Thickness(12, 24, 12, 16);
+            Resources["BrandInset"] = new Thickness(narrow ? 1 : 9, 0, 0, 24);
+            Resources["TileGap"] = new Thickness(0, 0, narrow ? 0 : 10, 0);
+            Resources["ContentInset"] = narrow ? new Thickness(16, 16, 16, 4) : new Thickness(30, 16, 30, 4);
+        }
+        Visibility artwork = width >= 940 ? Visibility.Visible : Visibility.Collapsed;
+        if (!Equals(Resources["ShowArtwork"], artwork)) Resources["ShowArtwork"] = artwork;
+        Visibility hint = !narrow && height >= 610 ? Visibility.Visible : Visibility.Collapsed;
+        if (!Equals(Resources["ShowUndoHint"], hint)) Resources["ShowUndoHint"] = hint;
         double rowHeight = height < 830 ? 31 : height < 880 ? 34 : 37;
         if (Resources["SettingHeight"] is double current && current == rowHeight) return;
         Resources["SettingHeight"] = rowHeight;
@@ -200,11 +216,41 @@ public partial class MainWindow : Window
 
     private bool DemoExcluded => input.IsExcluded("Slog") || input.IsExcluded("KeyFlow");
 
+    private void UseExample(object sender, RoutedEventArgs e)
+    {
+        if (Demo.Text.Length != 0 || sender is not Button { Content: string sample }) return;
+        Demo.Text = sample;
+        RunDemo(sender, e);
+    }
+
+    private void UndoDemoClick(object sender, RoutedEventArgs e)
+    {
+        Demo.Focus();
+        if (demoEdit is not { } edit) return;
+        Demo.Select(edit.Start + edit.After.Length, 0);
+        UndoDemo();
+    }
+
+    private void RefreshDemoFeedback(string? message = null)
+    {
+        bool empty = Demo.Text.Length == 0;
+        bool undo = demoEdit != null;
+        DemoExamples.Visibility = empty && message == null ? Visibility.Visible : Visibility.Collapsed;
+        DemoResult.Visibility = DemoExamples.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        UndoDemoButton.Visibility = undo ? Visibility.Visible : Visibility.Collapsed;
+        DemoFeedback.Text = message ?? (demoEdit is { } edit
+            ? $"{edit.Before.TrimEnd()} → {edit.After.TrimEnd()}"
+            : "Пробел после слова запускает проверку.");
+    }
+
     private void RunDemo(object sender, RoutedEventArgs e)
     {
         if (!settings.Enabled || DemoExcluded || (!settings.AutoLayout && string.IsNullOrWhiteSpace(Demo.Text)))
         {
-            SetStatus("Для проверки включите Слог и автосмену раскладки. Проверьте исключения.");
+            string reason = !settings.Enabled ? "Возобновите работу Слога." :
+                DemoExcluded ? "Слог добавлен в исключения." : "Включите смену раскладки или введите свой текст.";
+            RefreshDemoFeedback(reason);
+            SetStatus(reason);
             return;
         }
 
@@ -212,7 +258,10 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(Demo.Text)) Demo.Text = "ghbdtn";
         Demo.Select(Demo.Text.TrimEnd(' ').Length, 0);
         if (!CorrectDemoWord())
+        {
+            RefreshDemoFeedback("Нет уверенного исправления.");
             SetStatus("Для этого текста нет уверенного исправления.");
+        }
     }
 
     private void DemoKeyDown(object sender, KeyEventArgs e)
@@ -273,6 +322,7 @@ public partial class MainWindow : Window
         int consume = end < Demo.Text.Length && Demo.Text[end] == ' ' ? 1 : 0;
         ReplaceDemoText(start, end - start + consume, result.Text + " ");
         demoEdit = new(start, original + " ", result.Text + " ", focus.Alphabet, result.Layout);
+        RefreshDemoFeedback();
         bool switched = focus.Process != Environment.ProcessId || Win32.SwitchLayout(focus, result.Layout);
         SetStatus(switched
             ? $"Исправлено «{original}» → «{result.Text}»."
@@ -319,6 +369,7 @@ public partial class MainWindow : Window
         ReplaceDemoText(start, length + tail.Length, replacement + tail);
         Alphabet layout = action == ActionId.Convert ? TextRules.DominantAlphabet(replacement) : Alphabet.Other;
         demoEdit = new(start, word + tail, replacement + tail, focus.Alphabet, layout);
+        RefreshDemoFeedback();
         if (Win32.SwitchLayout(focus, layout))
             SetStatus(action == ActionId.Convert ? "Раскладка текста исправлена." : "Регистр текста изменён.");
         else SetStatus("Текст исправлен, но раскладка не переключилась. Добавьте русскую и английскую раскладки Windows.");
@@ -332,6 +383,7 @@ public partial class MainWindow : Window
         ReplaceDemoText(edit.Start, edit.After.Length, edit.Before);
         Demo.CaretIndex = caret - edit.After.Length + edit.Before.Length;
         demoEdit = null;
+        RefreshDemoFeedback("Исправление отменено.");
         var focus = Win32.Focus();
         bool restored = focus.Process != Environment.ProcessId || focus.Alphabet != edit.AppliedLayout ||
             Win32.SwitchLayout(focus, edit.RestoreLayout);
@@ -538,6 +590,7 @@ public partial class MainWindow : Window
         if (active) RunIndicator.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "SwitchOn");
         else RunIndicator.Fill = System.Windows.Media.Brushes.DarkOrange;
         RunDescription.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        RefreshDemoFeedback();
         RunDescription.Text = !settings.Enabled ? "Возобновите, чтобы снова применять исправления." :
             blocked ?? "Исправления в поддерживаемых текстовых полях включены.";
         ToggleButton.Content = settings.Enabled ? "Приостановить" : "Возобновить";
@@ -672,8 +725,8 @@ public partial class MainWindow : Window
             MenuWidth.Width = new GridLength(218);
             Navigation.Visibility = Visibility.Visible;
             Pages.Visibility = Visibility.Visible;
-            MinWidth = 840;
-            MinHeight = 700;
+            MinWidth = 620;
+            MinHeight = 560;
             Width = 1020;
             Height = 890;
             ResizeMode = ResizeMode.CanResize;
@@ -817,6 +870,7 @@ public partial class MainWindow : Window
                     Demo.CaretIndex != start + expected.Length || !Demo.Text.AsSpan(start).StartsWith(expected)) return;
                 ReplaceDemoText(start, expected.Length, chosen + " ");
                 demoEdit = new(start, expected, chosen + " ", Alphabet.Other, Alphabet.Other);
+                RefreshDemoFeedback();
                 Demo.Focus();
             }
             else if (!await input.ApplyChoiceAsync(original, chosen))
