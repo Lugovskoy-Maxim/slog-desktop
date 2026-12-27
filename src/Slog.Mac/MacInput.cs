@@ -36,7 +36,6 @@ internal sealed class MacInput : IDisposable
     private CompletedWord? precedingLetter;
     private ActionId? pending;
     private string lastStatus = "";
-    private bool inputAllowed = true;
     private bool started;
     private bool hookFaultReported;
 
@@ -88,7 +87,7 @@ internal sealed class MacInput : IDisposable
     public void Start()
     {
         started = true;
-        ApplyLicense();
+        StartListening();
     }
 
     public void RequestPermissions()
@@ -97,7 +96,7 @@ internal sealed class MacInput : IDisposable
         if (!MacNative.AXIsProcessTrusted())
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { UseShellExecute = true });
-        if (inputAllowed) Connect();
+        Connect();
     }
 
     public void Configure(Preferences updated)
@@ -110,28 +109,18 @@ internal sealed class MacInput : IDisposable
         excluded.Clear();
         foreach (var name in TextRules.Lines(updated.Exclusions))
             excluded.Add(name.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name);
-        if (started) ApplyLicense();
-        else inputAllowed = LicenseGate.Evaluate(settings, DateTime.UtcNow).AllowsInput;
+        if (started) StartListening();
     }
 
-    private void ApplyLicense()
+    private void StartListening()
     {
-        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
-        inputAllowed = access.AllowsInput;
-        if (!inputAllowed)
-        {
-            Disconnect();
-            reconnect.Stop();
-            Status(access.BlockMessage ?? "Введите лицензионный ключ в разделе «Лицензия».");
-            return;
-        }
         Connect();
         if (!reconnect.IsEnabled) reconnect.Start();
     }
 
     public void SwitchLayout(Alphabet target) => SwitchAndRefresh(target);
 
-    public bool Connected => inputAllowed && tap != 0 && source != 0;
+    public bool Connected => tap != 0 && source != 0;
 
     public Alphabet ActiveLayout() => MacNative.Layout(sources.Languages);
 
@@ -180,7 +169,7 @@ internal sealed class MacInput : IDisposable
                 if (tap != 0) MacNative.CGEventTapEnable(tap, true);
                 return input;
             }
-            if (input == 0 || !inputAllowed || Capturing || MacNative.IsOwnEvent(input)) return input;
+            if (input == 0 || Capturing || MacNative.IsOwnEvent(input)) return input;
             if (type is MacNative.LeftDown or MacNative.RightDown or MacNative.OtherDown)
             {
                 ClearText();

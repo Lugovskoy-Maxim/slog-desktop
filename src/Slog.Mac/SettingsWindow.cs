@@ -52,8 +52,7 @@ internal sealed class SettingsWindow : Window
     private ScrollViewer? pageScroll;
     private bool compactApplied;
     private bool? appliedDark;
-    private readonly TextBox demo = EditBox(64, ""), words = EditBox(200, ""), replacements = EditBox(220, ""), exclusions = EditBox(180, ""),
-        licenseKey = EditBox(52, "");
+    private readonly TextBox demo = EditBox(64, ""), words = EditBox(200, ""), replacements = EditBox(220, ""), exclusions = EditBox(180, "");
     private Preferences settings;
     private TextBlock? updateMessage;
     private Button? checkUpdate, downloadUpdate;
@@ -68,7 +67,7 @@ internal sealed class SettingsWindow : Window
         this.rules = rules;
         this.store = store;
         this.exit = exit;
-        settings = LicenseGate.StartTrialIfNeeded(store, store.Load());
+        settings = store.Load();
         rules.Configure(settings);
         words.Text = settings.Words;
         replacements.Text = settings.Replacements;
@@ -146,9 +145,7 @@ internal sealed class SettingsWindow : Window
         {
             if (key.Key == Key.Space && key.KeyModifiers == KeyModifiers.None && CorrectDemo()) key.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
-        status.Text = store.Warning ?? access.BlockMessage ?? (access.Title == "Пробный период"
-            ? access.Detail : "Настройки сохраняются на этом Mac.");
+        status.Text = store.Warning ?? "Настройки сохраняются на этом Mac.";
         UpdateTray();
         replacements.TextChanged += (_, _) => rulePreview.Text = TextRules.PreviewReplacements(replacements.Text ?? "");
         rulePreview.Text = TextRules.PreviewReplacements(replacements.Text ?? "");
@@ -238,7 +235,7 @@ internal sealed class SettingsWindow : Window
         ApplyTheme();
         section = index;
         nav.Children.Clear();
-        string[] labels = ["Обзор", "Словари", "Автозамены", "Горячие клавиши", "Исключения", "Лицензия", "Обновления"];
+        string[] labels = ["Обзор", "Словари", "Автозамены", "Горячие клавиши", "Исключения", "О программе", "Обновления"];
         for (int i = 0; i < labels.Length; i++)
         {
             int target = i;
@@ -258,7 +255,7 @@ internal sealed class SettingsWindow : Window
         page.Content = null;
         page.Content = index switch
         {
-            0 => Overview(), 1 => Dictionaries(), 2 => Replacements(), 3 => Shortcuts(), 4 => Exclusions(), 5 => LicensePage(), _ => Updates()
+            0 => Overview(), 1 => Dictionaries(), 2 => Replacements(), 3 => Shortcuts(), 4 => Exclusions(), 5 => AboutPage(), _ => Updates()
         };
     }
 
@@ -267,7 +264,7 @@ internal sealed class SettingsWindow : Window
         if (root is Panel panel)
             foreach (Control child in panel.Children.ToArray())
             {
-                if (child == demo || child == words || child == replacements || child == exclusions || child == licenseKey) panel.Children.Remove(child);
+                if (child == demo || child == words || child == replacements || child == exclusions) panel.Children.Remove(child);
                 else DetachEditors(child);
             }
         else if (root is Border { Child: { } child }) DetachEditors(child);
@@ -303,7 +300,7 @@ internal sealed class SettingsWindow : Window
             ToggleBox("Подставлять символы и фразы", settings.Expand, enabled => settings with { Expand = enabled }))));
         if (!settings.WizardCompleted)
             view.Children.Insert(0, Card(Group(Label("Первый запуск", 18, Ink, true),
-                Label("Добавьте раскладки Russian и English. 14 дней Слог работает без ключа. Для ввода в других программах нужны «Универсальный доступ» и «Мониторинг ввода».", 14, Muted),
+                Label("Добавьте раскладки Russian и English. Для ввода в других программах нужны «Универсальный доступ» и «Мониторинг ввода».", 14, Muted),
                 Row(ActionButton("Разрешения macOS", () => input?.RequestPermissions()),
                     ActionButton("Начать", () => { if (Save(settings with { WizardCompleted = true }, "Слог готов.")) ShowSection(0); }, true)))));
         view.Children.Add(Card(Group(Label("Попробуйте здесь", 16, Ink, true), Bubble("Введите ghbdtn или black teaa и нажмите пробел."),
@@ -364,29 +361,10 @@ internal sealed class SettingsWindow : Window
         return view;
     }
 
-    private StackPanel LicensePage()
-    {
-        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
-        if (string.IsNullOrEmpty(licenseKey.Text)) licenseKey.Text = settings.LicenseKey;
-        var view = Header("Лицензия", "Первые 14 дней Слог исправляет ввод без ключа. Семейный ключ один на 3 компьютера: следующий компьютер учитывается, когда на нём активируют уже обновлённый ключ.");
-        view.Children.Add(Card(Group(Label(access.Title, 18, Ink, true), Label(access.Detail, 14, Muted),
-            Label("Лицензионный ключ", 14, Muted), licenseKey,
-            ActionButton("Активировать", ActivateLicense, true),
-            Label("Ключи разработки подписывает секрет в LicenseSecret.cs. Перед продажей замените его. Платёжный сервис не подключён.", 13, Muted))));
-        return view;
-    }
-
-    private void ActivateLicense()
-    {
-        string key = (licenseKey.Text ?? "").Trim();
-        if (!LicenseKeys.TryClaim(key, settings.MachineId, DateTime.UtcNow, out string updated, out string detail))
-        {
-            status.Text = detail.Length == 0 ? "Ключ не подошёл. Проверьте строку." : detail;
-            return;
-        }
-        licenseKey.Text = updated;
-        if (Save(settings with { LicenseKey = updated }, detail) && section == 5) ShowSection(5);
-    }
+    private StackPanel AboutPage() => Group(Label("О программе", 28, Ink, true),
+        Card(Group(Label("Слог", 18, Ink, true),
+            Label("Автор — Максим Луговской (Lugovskoy-Maxim)", 14, Muted),
+            Label("Исправление раскладки и опечаток работает локально.", 14, Muted))));
 
     private StackPanel Updates()
     {
@@ -740,7 +718,7 @@ internal sealed class SettingsWindow : Window
         if (languagesLabel != null) languagesLabel.Foreground = Muted;
         foreach (var border in new[] { menuBorder, footerBorder })
             if (border != null) { border.Background = Sidebar; border.BorderBrush = BorderTone; }
-        foreach (var box in new[] { demo, words, replacements, exclusions, licenseKey })
+        foreach (var box in new[] { demo, words, replacements, exclusions })
         {
             box.Background = Field;
             box.Foreground = Ink;

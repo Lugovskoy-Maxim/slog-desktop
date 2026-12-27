@@ -327,10 +327,10 @@
                         </StackPanel>
                     </RadioButton>
                     <TextBlock Visibility="{DynamicResource NavDetails}" Text="Приложение" Margin="10,23,0,6" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" />
-                    <RadioButton Style="{StaticResource Nav}" AutomationProperties.Name="Лицензия" ToolTip="Лицензия" Tag="License" Click="Navigate" GroupName="Main">
+                    <RadioButton Style="{StaticResource Nav}" AutomationProperties.Name="О программе" ToolTip="О программе" Tag="About" Click="Navigate" GroupName="Main">
                         <StackPanel Orientation="Horizontal">
-                            <Border Style="{StaticResource Tile}" Background="#8290A4"><Path Style="{StaticResource Symbol}" Data="M1,3 H17 V15 H1Z M1,7 H17 M4,12 H8"/></Border>
-                            <TextBlock Visibility="{DynamicResource NavDetails}" Text="Лицензия" VerticalAlignment="Center"/>
+                            <Border Style="{StaticResource Tile}" Background="#8290A4"><Path Style="{StaticResource Symbol}" Data="M9,1 A8,8 0 1 1 8.99,1 M9,8 V13 M9,5 V5.5"/></Border>
+                            <TextBlock Visibility="{DynamicResource NavDetails}" Text="О программе" VerticalAlignment="Center"/>
                         </StackPanel>
                     </RadioButton>
                     <RadioButton x:Name="UpdateNav" Style="{StaticResource Nav}" AutomationProperties.Name="Обновления" ToolTip="Обновления" Tag="Updates" Click="Navigate" GroupName="Main">
@@ -359,12 +359,6 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Section}" Text="Раскладки" />
                                 <TextBlock Style="{StaticResource Caption}" Text="Добавьте русскую и английскую раскладки: стандартные ЙЦУКЕН и QWERTY. Без них текст заменится, а язык ввода может не переключиться." />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource Section}" Text="Пробный период" />
-                                <TextBlock Style="{StaticResource Caption}" Text="14 дней исправление ввода работает без ключа. Дата начала записана в settings.json. Поле «Попробуйте здесь» остаётся доступным и после окончания срока." />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}">
@@ -564,19 +558,13 @@
                         </Border>
                     </StackPanel>
 
-                    <StackPanel x:Name="License" Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource Title}" Text="Лицензия" />
-                        <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18"
-                                   Text="Первые 14 дней Слог исправляет ввод без ключа. Ключ проверяется на этом компьютере и никуда не отправляется." />
-                        <Border Style="{StaticResource Card}">
+                    <StackPanel x:Name="About" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource Title}" Text="О программе" />
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
                             <StackPanel>
-                                <TextBlock x:Name="LicenseTitle" Style="{StaticResource Section}" Text="Пробный период" />
-                                <TextBlock x:Name="LicenseDetail" Style="{StaticResource Caption}" Margin="0,0,0,12" />
-                                <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,8" Text="Лицензионный ключ" />
-                                <TextBox x:Name="LicenseKeyBox" AutomationProperties.Name="Лицензионный ключ" MinHeight="44" AcceptsReturn="False" />
-                                <Button Content="Активировать" Style="{StaticResource Primary}" Click="ActivateLicense" HorizontalAlignment="Left" Margin="0,14,0,0" />
-                                <TextBlock Style="{StaticResource Caption}" Margin="0,14,0,0"
-                                           Text="Если ключ не принимается, проверьте, что он скопирован полностью." />
+                                <TextBlock Style="{StaticResource Section}" Text="Слог" />
+                                <TextBlock Style="{StaticResource Caption}" Text="Автор — Максим Луговской (Lugovskoy-Maxim)" />
+                                <TextBlock Style="{StaticResource Caption}" Text="Исправление раскладки и опечаток работает локально." />
                             </StackPanel>
                         </Border>
                     </StackPanel>

@@ -31,9 +31,6 @@ internal sealed record Preferences
     public string Words { get; set; } = "";
     public string Replacements { get; set; } = "(c) = ©\n(r) = ®\n<< = «\n>> = »\n-- = —";
     public string Exclusions { get; set; } = "";
-    public string LicenseKey { get; set; } = "";
-    public string MachineId { get; set; } = "";
-    public DateTime? TrialStartedUtc { get; set; }
     public Dictionary<ActionId, Shortcut> Shortcuts { get; set; } = DefaultShortcuts();
 
     public static Dictionary<ActionId, Shortcut> DefaultShortcuts() => new()
@@ -80,8 +77,6 @@ internal sealed class SettingsStore(string directory)
                 value.Exclusions is null || value.Shortcuts is null)
                 throw new InvalidDataException();
             RepairShortcuts(value);
-            value.LicenseKey ??= "";
-            value.MachineId ??= "";
             return value;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)

@@ -27,11 +27,17 @@ internal static class LayoutBadge
         graphics.Clear(Color.Transparent);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var fill = new SolidBrush(label == "RU" ? Color.FromArgb(36, 91, 66) : Color.FromArgb(41, 66, 93));
-        graphics.FillRectangle(fill, 1, 2, 30, 28);
-        using var font = new Font("Segoe UI", 16, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var align = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        graphics.DrawString(label, font, Brushes.White, new RectangleF(0, 0, 32, 32), align);
+        using var fill = new SolidBrush(label == "RU" ? Color.FromArgb(176, 249, 203) : Color.FromArgb(193, 212, 255));
+        using var shape = new GraphicsPath();
+        shape.AddArc(0, 1, 12, 12, 180, 90);
+        shape.AddArc(19, 1, 12, 12, 270, 90);
+        shape.AddArc(19, 18, 12, 12, 0, 90);
+        shape.AddArc(0, 18, 12, 12, 90, 90);
+        shape.CloseFigure();
+        graphics.FillPath(fill, shape);
+        using var font = new Font("Arial", 19, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var align = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+        graphics.DrawString(label, font, Brushes.Black, new RectangleF(-2, 0, 36, 32), align);
 
         nint handle = bitmap.GetHicon();
         try

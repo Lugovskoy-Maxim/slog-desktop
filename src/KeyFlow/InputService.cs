@@ -45,7 +45,6 @@ internal sealed class InputService : IDisposable
     private ActionId? pending;
     private long pendingUntil;
     private bool disposed;
-    private bool licensed = true;
     private bool hookFaultReported;
 
     public event Action<string>? Status;
@@ -68,7 +67,7 @@ internal sealed class InputService : IDisposable
         mouseHandler = Mouse;
     }
 
-    public string? HookWarning => !licensed || keyboard != 0 && mouse != 0 ? null :
+    public string? HookWarning => keyboard != 0 && mouse != 0 ? null :
         "Windows не разрешила отслеживание ввода. Автоисправление недоступно.";
 
     public bool IsExcluded(string process) => exclusions.Contains(process);
@@ -83,9 +82,7 @@ internal sealed class InputService : IDisposable
         exclusions.Clear();
         foreach (var value in TextRules.Lines(settings.Exclusions))
             exclusions.Add(value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? value[..^4] : value);
-        licensed = LicenseGate.Evaluate(settings, DateTime.UtcNow).AllowsInput;
-        if (licensed) EnsureHooks();
-        else ReleaseHooks();
+        EnsureHooks();
         return RegisterShortcuts();
     }
 
@@ -158,7 +155,7 @@ internal sealed class InputService : IDisposable
             handled = true;
             return 0;
         }
-        if (!preferences.Enabled || !licensed) return 0;
+        if (!preferences.Enabled) return 0;
         pending = action;
         pendingUntil = Environment.TickCount64 + 1100;
         timer.Start();
@@ -168,7 +165,7 @@ internal sealed class InputService : IDisposable
 
     private nint Keyboard(int code, nint message, nint data)
     {
-        if (code >= 0 && preferences.Enabled && licensed && pauseShortcutCapture == 0)
+        if (code >= 0 && preferences.Enabled && pauseShortcutCapture == 0)
         {
             try
             {
@@ -402,7 +399,7 @@ internal sealed class InputService : IDisposable
 
     public async Task<bool> ApplyChoiceAsync(string expected, string chosen)
     {
-        if (disposed || !licensed || !preferences.Enabled || !HasChoice(expected) || chosen.Length is 0 or > 64)
+        if (disposed || !preferences.Enabled || !HasChoice(expected) || chosen.Length is 0 or > 64)
             return false;
         string word = expected;
         var target = offeredFocus;
@@ -410,7 +407,7 @@ internal sealed class InputService : IDisposable
         int before = generation;
         if (!target.SameControl(Win32.Focus())) return false;
         var check = await Task.Run(() => FocusMonitor.Selection(target, word + " "));
-        if (!check.Safe || disposed || before != generation || !preferences.Enabled || !licensed ||
+        if (!check.Safe || disposed || before != generation || !preferences.Enabled ||
             !target.SameControl(Win32.Focus()) || Win32.Modifiers() != 0 || Win32.WindowsHeld()) return false;
         if (!Win32.Replace(word.Length + 1, chosen + " ", false)) return false;
         lastFocus = target;

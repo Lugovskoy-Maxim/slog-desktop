@@ -10,8 +10,6 @@
     <Compile Include="../../src/KeyFlow/MacInputSources.cs" />
     <Compile Include="../../src/KeyFlow/PlatformInput.cs" />
     <Compile Include="../../src/KeyFlow/InputChecks.cs" />
-    <Compile Include="../../src/KeyFlow/LicenseGate.cs" />
-    <Compile Include="../../src/KeyFlow/LicenseSecret.cs" />
     <Compile Include="../../src/KeyFlow/Preferences.cs" />
     <Compile Include="../../src/KeyFlow/TextRules.cs" />
     <Compile Include="../../src/KeyFlow/TextRules.More.cs" />

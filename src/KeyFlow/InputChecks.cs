@@ -14,24 +14,6 @@ internal static class InputChecks
             if (!ok) failed.Add(name);
         }
 
-        var now = new DateTime(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
-        string perpetual = LicenseKeys.Issue("perpetual");
-        string dated = LicenseKeys.Issue("2026-12-31");
-        Check("a perpetual development key is accepted", LicenseKeys.TryRead(perpetual, now, out string perpetualDetail) && perpetualDetail.Contains("не ограничен", StringComparison.Ordinal));
-        Check("a dated development key is accepted through its day", LicenseKeys.TryRead(dated, now, out _));
-        Check("a dated key is refused after its day", !LicenseKeys.TryRead(dated, now.AddDays(40), out _));
-        string tampered = perpetual[..^1] + (perpetual[^1] == 'a' ? "b" : "a");
-        Check("a changed license key is refused", !LicenseKeys.TryRead(tampered, now, out _));
-        Check("an empty license key is refused", !LicenseKeys.TryRead("  ", now, out _));
-        var trial = new Preferences { TrialStartedUtc = now.AddDays(-1) };
-        var trialStatus = LicenseGate.Evaluate(trial, now);
-        Check("an open trial allows the input hook", trialStatus.AllowsInput && trialStatus.BlockMessage is null);
-        var expired = new Preferences { TrialStartedUtc = now.AddDays(-LicenseKeys.TrialDays) };
-        var expiredStatus = LicenseGate.Evaluate(expired, now);
-        Check("a finished trial blocks the input hook", !expiredStatus.AllowsInput && expiredStatus.BlockMessage is not null);
-        var licensed = new Preferences { LicenseKey = perpetual, TrialStartedUtc = now.AddDays(-40) };
-        Check("a valid key allows input after the trial", LicenseGate.Evaluate(licensed, now).AllowsInput);
-
         var tahoe = new MacInputSource[]
         {
             new("en", MacInputSourceKind.KeyboardLayout, true, true),
@@ -153,30 +135,6 @@ internal static class InputChecks
             imported.Replacements.Contains("addr = улица", StringComparison.Ordinal) &&
             imported.Replacements.Contains("(c) = ©", StringComparison.Ordinal));
 
-        string family = LicenseKeys.Issue("family");
-        const string machineA = "aaaaaaaaaaaaaaaa";
-        const string machineB = "bbbbbbbbbbbbbbbb";
-        const string machineC = "cccccccccccccccc";
-        const string machineD = "dddddddddddddddd";
-        Check("the first family computer is counted",
-            LicenseKeys.TryClaim(family, machineA, now, out string one, out string firstDetail) &&
-            firstDetail.Contains("1 из 3", StringComparison.Ordinal) && one != family);
-        Check("the second computer is appended to the same key",
-            LicenseKeys.TryClaim(one, machineB, now, out string two, out string secondDetail) &&
-            secondDetail.Contains("2 из 3", StringComparison.Ordinal));
-        Check("the same computer does not take another seat",
-            LicenseKeys.TryClaim(two, machineB, now, out string same, out _) && same == two);
-        Check("the third computer fills the family key",
-            LicenseKeys.TryClaim(two, machineC, now, out string three, out string thirdDetail) &&
-            thirdDetail.Contains("3 из 3", StringComparison.Ordinal));
-        Check("a fourth computer is refused", !LicenseKeys.TryClaim(three, machineD, now, out _, out _));
-        var familySettings = new Preferences { LicenseKey = two, MachineId = machineB, TrialStartedUtc = now.AddDays(-40) };
-        Check("a listed family computer may type after the trial", LicenseGate.Evaluate(familySettings, now).AllowsInput);
-        var outsider = familySettings with { MachineId = machineD, LicenseKey = three };
-        Check("a computer outside the family key is blocked", !LicenseGate.Evaluate(outsider, now).AllowsInput);
-        Check("a personal key still works beside family keys", LicenseKeys.TryRead(perpetual, now, out _));
-        string brokenFamily = family[..^1] + (family[^1] == 'a' ? "b" : "a");
-        Check("a changed family key is refused", !LicenseKeys.TryClaim(brokenFamily, machineA, now, out _, out _));
         Check("a password field is sensitive", FieldSensitivity.IsSensitive(true, null) &&
             FieldSensitivity.IsSensitive(false, "AXSecureTextField") &&
             FieldSensitivity.IsSensitive(false, null, "CardNumber") &&

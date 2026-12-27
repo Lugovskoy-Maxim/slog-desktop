@@ -148,3 +148,19 @@ jobs:
           if (!(Test-Path $legacy)) { throw 'Legacy fixture is missing' }
           Invoke-Setup /i dist\check.msi
           Test-Installation
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
+        with:
+          name: slog-windows
+          path: |
+            dist/check.msi
+            dist/check/Slog.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/main'
+        with:
+          name: slog-mac
+          path: |
+            dist/osx-arm64.zip
+            dist/osx-x64.zip
+          if-no-files-found: error

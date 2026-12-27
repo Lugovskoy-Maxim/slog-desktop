@@ -9,7 +9,7 @@
     <AssemblyName>Slog</AssemblyName>
     <RootNamespace>KeyFlow</RootNamespace>
     <Product>Слог</Product>
-    <Version>2.3.1</Version>
+    <Version>2.3.4</Version>
     <DefineConstants Condition="'$(SlogStore)' == 'true'">$(DefineConstants);SLOG_STORE</DefineConstants>
     <ApplicationIcon>Data/KeyFlow.ico</ApplicationIcon>
   </PropertyGroup>

@@ -54,7 +54,7 @@ public partial class MainWindow : Window
     {
         this.rules = rules;
         this.storage = storage;
-        settings = LicenseGate.StartTrialIfNeeded(storage, storage.Load());
+        settings = storage.Load();
         InitializeComponent();
         AdaptLayout(Width, Height);
         SizeChanged += (_, e) => AdaptLayout(e.NewSize.Width, e.NewSize.Height);
@@ -121,7 +121,6 @@ public partial class MainWindow : Window
         ApplyChrome();
         UpdateLayoutBadge();
         SetStatus(StartupStatus(hotkeys));
-        ShowLicense();
         if (!settings.WizardCompleted) ShowWizard();
     }
 
@@ -152,14 +151,13 @@ public partial class MainWindow : Window
     {
         string? page = (sender as RadioButton)?.Tag as string;
         SelectPage(page);
-        if (page == nameof(License)) ShowLicense();
     }
 
     private void SelectPage(string? page)
     {
         Pages.ScrollToTop();
         Wizard.Visibility = Visibility.Collapsed;
-        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, License, Updates })
+        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, About, Updates })
             panel.Visibility = panel.Name == page ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -577,7 +575,7 @@ public partial class MainWindow : Window
             string? hotkeys = input.Configure(updated);
             RefreshOptions();
             ApplyChrome();
-            SetStatus(input.HookWarning ?? LicenseGate.Evaluate(settings, DateTime.UtcNow).BlockMessage ?? hotkeys ?? message);
+            SetStatus(input.HookWarning ?? hotkeys ?? message);
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -590,7 +588,7 @@ public partial class MainWindow : Window
 
     private void RefreshOptions()
     {
-        string? blocked = input.HookWarning ?? LicenseGate.Evaluate(settings, DateTime.UtcNow).BlockMessage;
+        string? blocked = input.HookWarning;
         bool active = settings.Enabled && blocked is null;
         RunState.Text = !settings.Enabled ? "Слог на паузе" : active ? "Слог активен" : "Ввод недоступен";
         if (active) RunIndicator.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "SwitchOn");
@@ -668,47 +666,25 @@ public partial class MainWindow : Window
 
     private string StartupStatus(string? hotkeys)
     {
-        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
         if (storage.Warning is { } warning) return warning;
-        if (access.BlockMessage is { } blocked) return blocked;
         if (input.HookWarning is { } hook) return hook;
         if (hotkeys is not null) return hotkeys;
         string shortcut = $"Смена раскладки — {settings.Shortcuts[ActionId.Convert]}.";
-        return access.Title == "Пробный период" ? access.Detail + " " + shortcut : shortcut;
-    }
-
-    private void ActivateLicense(object sender, RoutedEventArgs e)
-    {
-        string key = LicenseKeyBox.Text.Trim();
-        if (!LicenseKeys.TryClaim(key, settings.MachineId, DateTime.UtcNow, out string updated, out string detail))
-        {
-            SetStatus(detail.Length == 0 ? "Ключ не подошёл. Проверьте строку." : detail);
-            return;
-        }
-        LicenseKeyBox.Text = updated;
-        if (Save(settings with { LicenseKey = updated }, detail)) ShowLicense();
-    }
-
-    private void ShowLicense()
-    {
-        var access = LicenseGate.Evaluate(settings, DateTime.UtcNow);
-        LicenseTitle.Text = access.Title;
-        LicenseDetail.Text = access.Detail;
-        if (LicenseKeyBox.Text.Length == 0) LicenseKeyBox.Text = settings.LicenseKey;
+        return shortcut;
     }
 
     private void SetStatus(string message) => StatusText.Text = message;
 
     private void ShowWizard()
     {
-        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, License, Updates })
+        foreach (StackPanel panel in new[] { Overview, Dictionaries, Replacements, Shortcuts, Exclusions, About, Updates })
             panel.Visibility = Visibility.Collapsed;
         Wizard.Visibility = Visibility.Visible;
     }
 
     private void FinishWizard(object sender, RoutedEventArgs e)
     {
-        if (!Save(settings with { WizardCompleted = true }, "Слог готов. Пробный период уже идёт.")) return;
+        if (!Save(settings with { WizardCompleted = true }, "Слог готов.")) return;
         SelectPage(nameof(Overview));
     }
 
@@ -807,12 +783,12 @@ public partial class MainWindow : Window
 
     private void MoveCaretBadge(string language)
     {
-        if (!settings.ShowCaretBadge || language is not ("RU" or "EN") || !Win32.TryGetCaret(out var caret))
+        if (choiceDialog != null || !settings.Enabled || !settings.ShowCaretBadge || language is not ("RU" or "EN") || !Win32.TryGetCaret(out var caret))
         {
             caretBadge.HideBadge();
             return;
         }
-        caretBadge.Move(language, caret.X, caret.Y, appliedDark == true);
+        caretBadge.Move(language, caret, appliedDark == true);
     }
 
     private void SignalReplacement()
@@ -829,10 +805,27 @@ public partial class MainWindow : Window
     {
         if (demoStart is null && input?.HasChoice(original) != true) return;
         choiceDialog?.Close();
+        Win32.CaretPoint caret;
+        if (demoStart != null)
+        {
+            var rect = Demo.GetRectFromCharacterIndex(Demo.CaretIndex);
+            if (rect.IsEmpty) return;
+            var point = Demo.PointToScreen(rect.TopLeft);
+            caret = new((int)point.X, (int)point.Y, (int)(Demo.PointToScreen(rect.BottomLeft).Y - point.Y));
+        }
+        else if (!Win32.TryGetCaret(out caret))
+        {
+            input?.CancelChoice();
+            return;
+        }
+        caretBadge.HideBadge();
+        var foreground = Win32.GetForegroundWindow();
         var dialog = new Window
         {
-            Title = "Два варианта", ShowActivated = false, Width = 420, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen, Topmost = true, ShowInTaskbar = false
+            Title = "Варианты замены", ShowActivated = false, Width = 280, Height = 48,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            AllowsTransparency = true, Background = System.Windows.Media.Brushes.Transparent,
+            WindowStartupLocation = WindowStartupLocation.Manual, Topmost = true, ShowInTaskbar = false
         };
         // Keep the editor focused while the user clicks a suggestion (WM_MOUSEACTIVATE).
         dialog.SourceInitialized += (_, _) =>
@@ -846,15 +839,41 @@ public partial class MainWindow : Window
             handled = true;
             return 3; // MA_NOACTIVATE
         }
-        var panel = new StackPanel { Margin = new Thickness(20) };
-        panel.Children.Add(new TextBlock { Text = $"«{original}» можно заменить так:", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
-        var row = new StackPanel();
-        var left = new Button { Content = first, Focusable = false, Margin = new Thickness(0, 12, 0, 6), Padding = new Thickness(10) };
-        var right = new Button { Content = second, Focusable = false, Padding = new Thickness(10) };
+        var row = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 2 };
+        Button Suggestion(string word)
+        {
+            var button = new Button
+            {
+                Content = new TextBlock { Text = word, TextTrimming = TextTrimming.CharacterEllipsis },
+                ToolTip = word, Focusable = false, Margin = new Thickness(2), Padding = new Thickness(5, 0, 5, 0),
+                Foreground = (System.Windows.Media.Brush)Resources["Ink"],
+                Background = (System.Windows.Media.Brush)Resources["Field"], BorderThickness = new Thickness(0)
+            };
+            AutomationProperties.SetName(button, word);
+            return button;
+        }
+        var left = Suggestion(first);
+        var right = Suggestion(second);
+        var dismiss = Suggestion("×");
+        dismiss.ToolTip = "Закрыть";
+        AutomationProperties.SetName(dismiss, "Закрыть");
+        dismiss.Width = 32;
+        dismiss.Click += (_, _) => dialog.Close();
+        var panel = new DockPanel();
+        DockPanel.SetDock(dismiss, Dock.Right);
+        panel.Children.Add(dismiss);
         choiceDialog = dialog;
         bool selecting = false;
-        var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-        timeout.Tick += (_, _) => dialog.Close();
+        var started = Environment.TickCount64;
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
+        timeout.Tick += (_, _) =>
+        {
+            if (Win32.GetForegroundWindow() != foreground || !settings.Enabled || !settings.OfferChoices ||
+                (demoStart is int start ? !Demo.IsKeyboardFocused || Demo.CaretIndex != start + original.Length + 1
+                                       : input?.HasChoice(original) != true) ||
+                (!dialog.IsMouseOver && Environment.TickCount64 - started >= 4000))
+                dialog.Close();
+        };
         dialog.Closed += (_, _) =>
         {
             timeout.Stop();
@@ -885,8 +904,13 @@ public partial class MainWindow : Window
         row.Children.Add(left);
         row.Children.Add(right);
         panel.Children.Add(row);
-        dialog.Content = panel;
-        dialog.Show();
+        dialog.Content = new Border
+        {
+            Child = panel, Padding = new Thickness(3), CornerRadius = new CornerRadius(10),
+            Background = (System.Windows.Media.Brush)Resources["CardBrush"],
+            BorderBrush = (System.Windows.Media.Brush)Resources["Stroke"], BorderThickness = new Thickness(1)
+        };
+        CaretIndicator.Place(dialog, caret, false);
     }
 
     private void RememberWord(string word)
