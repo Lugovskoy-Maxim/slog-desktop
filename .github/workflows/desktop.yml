@@ -27,7 +27,7 @@ jobs:
             $process = Start-Process src/KeyFlow/bin/Debug/net10.0-windows/Slog.exe -ArgumentList "--verify-$case","$case.txt" -Wait -PassThru
             $lines = Get-Content "$case.txt"
             $lines
-            if ($process.ExitCode -or $lines -match '^FAIL' -or @($lines -match '^PASS').Count -ne 5) { $failed += $case }
+            if ($process.ExitCode -or $lines -match '^FAIL' -or @($lines -match '^PASS').Count -ne 6) { $failed += $case }
           }
           if ($failed.Count) { throw "Editor checks failed: $failed" }
   verify:

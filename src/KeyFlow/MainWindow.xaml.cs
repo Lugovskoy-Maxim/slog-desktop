@@ -56,6 +56,8 @@ public partial class MainWindow : Window
         this.storage = storage;
         settings = LicenseGate.StartTrialIfNeeded(storage, storage.Load());
         InitializeComponent();
+        SetDensity(Height);
+        SizeChanged += (_, e) => { if (e.HeightChanged) SetDensity(e.NewSize.Height); };
         SourceInitialized += (_, _) => MatchTitleBar(appliedDark == true);
 
         input = new InputService(rules, settings, testInput);
@@ -120,6 +122,14 @@ public partial class MainWindow : Window
         SetStatus(StartupStatus(hotkeys));
         ShowLicense();
         if (!settings.WizardCompleted) ShowWizard();
+    }
+
+    private void SetDensity(double height)
+    {
+        double rowHeight = height < 830 ? 31 : height < 880 ? 34 : 37;
+        if (Resources["SettingHeight"] is double current && current == rowHeight) return;
+        Resources["SettingHeight"] = rowHeight;
+        Resources["CardGap"] = new Thickness(0, 0, 0, height < 830 ? 8 : 14);
     }
 
     private void Navigate(object sender, RoutedEventArgs e)

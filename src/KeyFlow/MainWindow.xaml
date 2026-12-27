@@ -48,7 +48,7 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="13" />
             <Setter Property="Padding" Value="18" />
-            <Setter Property="Margin" Value="0,0,0,14" />
+            <Setter Property="Margin" Value="{DynamicResource CardGap}" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
         </Style>
         <Style x:Key="Nav" TargetType="RadioButton">
@@ -119,7 +119,7 @@
             <Setter Property="FontSize" Value="14" />
             <Setter Property="Foreground" Value="{DynamicResource Ink}" />
             <Setter Property="Margin" Value="0" />
-            <Setter Property="MinHeight" Value="37" />
+            <Setter Property="MinHeight" Value="{DynamicResource SettingHeight}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
@@ -177,7 +177,7 @@
                     <ControlTemplate TargetType="TextBox">
                         <Border x:Name="Field" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="1" CornerRadius="9" SnapsToDevicePixels="True">
-                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" />
+                            <ScrollViewer x:Name="PART_ContentHost" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True">
@@ -328,7 +328,7 @@
                 <ScrollViewer.Resources>
                     <Style TargetType="ScrollBar" BasedOn="{StaticResource PageScroll}"/>
                 </ScrollViewer.Resources>
-                <Grid Margin="30,22,30,6" MaxWidth="890">
+                <Grid Margin="30,16,30,4" MaxWidth="890">
                     <StackPanel x:Name="Wizard" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource Title}" Text="Первый запуск" />
                         <TextBlock Style="{StaticResource Caption}" Margin="2,0,0,18" Text="Слог готов исправлять ввод. Три вещи стоит проверить один раз." />
@@ -353,7 +353,7 @@
                         <Button Content="Начать" Style="{StaticResource Primary}" Click="FinishWizard" HorizontalAlignment="Left" />
                     </StackPanel>
                     <StackPanel x:Name="Overview">
-                        <DockPanel Margin="0,0,0,15">
+                        <DockPanel Margin="0,0,0,12">
                             <Button x:Name="ToggleButton" DockPanel.Dock="Right" Click="Toggle" VerticalAlignment="Center" />
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,15,0">
                                 <Ellipse x:Name="RunIndicator" Width="8" Height="8" Margin="0,1,7,0" />
@@ -362,7 +362,7 @@
                             <TextBlock Style="{StaticResource Title}" Text="Ввод текста" Margin="1,0,0,0" />
                         </DockPanel>
                         <TextBlock x:Name="RunDescription" Style="{StaticResource Caption}" Margin="2,0,0,12" />
-                        <Border Style="{StaticResource Card}" BorderThickness="0" Padding="18,15" Margin="0,0,0,17">
+                        <Border Style="{StaticResource Card}" BorderThickness="0" Padding="18,12" Margin="0,0,0,13">
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.65">
                                     <GradientStop Color="{DynamicResource HeroStart}" Offset="0"/>
@@ -377,7 +377,7 @@
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right" Content="Проверить" AutomationProperties.Name="Проверить текст или пример" AutomationProperties.AutomationId="KeyFlowDemoRun" Click="RunDemo" Margin="8,0,0,0" VerticalAlignment="Center" MinHeight="38" Style="{StaticResource Primary}" />
                                         <Grid>
-                                            <TextBox x:Name="Demo" AutomationProperties.AutomationId="KeyFlowDemo" AutomationProperties.Name="Поле проверки Слога" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource Stroke}" MinHeight="38" MaxHeight="110" />
+                                        <TextBox x:Name="Demo" AutomationProperties.AutomationId="KeyFlowDemo" AutomationProperties.Name="Поле проверки Слога" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource Stroke}" MinHeight="38" MaxHeight="110" VerticalContentAlignment="Center" />
                                             <TextBlock IsHitTestVisible="False" Margin="12,0" VerticalAlignment="Center" FontSize="14" Text="Попробуйте здесь" Foreground="{DynamicResource Muted}">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">

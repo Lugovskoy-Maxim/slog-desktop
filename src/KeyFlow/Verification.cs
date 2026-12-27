@@ -57,11 +57,28 @@ internal sealed class Verification(TextRules rules)
             string expected = "";
             foreach (var (typed, result) in new[] {
                 ("recieve", "receive"), ("black", "black"), ("teaa", "tea"),
-                ("ghbdtn", "привет"), ("hfcrklfrf", "раскладка") })
+                ("ghbdtn", "привет"), ("hfcrklfrf", "раскладка"), ("z|yt gjybvf.", "я не понимаю") })
             {
+                if (typed.Contains('|'))
+                {
+                    if (!focus.SameControl(Win32.Focus()) || !Win32.SwitchLayout(Win32.Focus(), Alphabet.English))
+                        throw new InvalidOperationException("Failed to prepare mixed layout test");
+                    await Task.Delay(600);
+                }
                 foreach (char ch in typed + " ")
                 {
-                    if (!focus.SameControl(Win32.Focus()) || !Win32.InjectTestKeys([.. Tap(char.ToUpperInvariant(ch))]))
+                    if (!focus.SameControl(Win32.Focus())) throw new InvalidOperationException("Editor lost focus");
+                    if (ch == '|')
+                    {
+                        if (!Win32.InjectTestKeys([.. Tap(0x20)])) throw new InvalidOperationException("Space failed");
+                        await Task.Delay(200);
+                        if (!focus.SameControl(Win32.Focus()) || !Win32.SwitchLayout(Win32.Focus(), Alphabet.Russian))
+                            throw new InvalidOperationException("Failed to switch to Russian");
+                        await Task.Delay(600);
+                        continue;
+                    }
+                    ushort key = ch == '.' ? (ushort)0xBE : char.ToUpperInvariant(ch);
+                    if (!Win32.InjectTestKeys([.. Tap(key)]))
                         throw new InvalidOperationException($"{name} lost focus or input failed");
                     await Task.Delay(75);
                 }
@@ -75,7 +92,7 @@ internal sealed class Verification(TextRules rules)
                     return ((TextPattern)element.GetCurrentPattern(TextPattern.Pattern)).DocumentRange.GetText(-1).TrimEnd('\r', '\n');
                 });
                 var layout = Win32.Focus().Alphabet;
-                var expectedLayout = result is "привет" or "раскладка" ? Alphabet.Russian : Alphabet.English;
+                var expectedLayout = result is "привет" or "раскладка" or "я не понимаю" ? Alphabet.Russian : Alphabet.English;
                 Check($"{name} {typed}: expected [{expected}], got [{actual}], layout {layout}",
                     actual == expected && layout == expectedLayout);
             }
