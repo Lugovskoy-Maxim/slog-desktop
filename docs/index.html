@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Слог для Windows и macOS</title>
+<link rel="icon" href="slog.svg">
+<link rel="stylesheet" href="sreda.css">
+<link rel="stylesheet" href="site.css">
+<body class="sr">
+<main>
+<header class="sr-row sr-between">
+  <div class="identity">
+    <img src="slog.svg" width="88" height="88" alt="">
+    <div><h1>Слог</h1><p>Исправление раскладки и опечаток для Windows и macOS</p></div>
+  </div>
+  <a class="sr-button" href="https://github.com/Lugovskoy-Maxim/slog-desktop/releases/tag/v2.3.4">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+    Скачать Слог 2.3.4
+  </a>
+</header>
+<p class="sr-note">Предварительная версия без активации и ограничения по времени. Сборки не подписаны, система может заблокировать запуск.</p>
+<div class="layout">
+<section>
+  <h2>Как работает Слог</h2>
+  <p>Наберите <kbd>ghbdtn</kbd> и нажмите пробел. Слог заменит слово на «привет» и переключит язык на русский.</p>
+  <p>В приложении можно добавить свои слова, настроить сокращения и отключить исправления для отдельных программ.</p>
+  <form class="sr-stack" hidden>
+    <label class="sr-field">Попробуйте сменить раскладку
+      <input class="sr-input" name="phrase" value="Ghbdtn? vbh!" maxlength="500" spellcheck="false" autocomplete="off" aria-describedby="hint">
+    </label>
+    <div class="sr-row">
+      <button class="sr-button">Преобразовать</button>
+      <button class="sr-button sr-button--secondary" type="reset">Сбросить</button>
+    </div>
+    <output id="hint" class="sr-note">Демо меняет раскладку всей строки без проверки словаря.</output>
+  </form>
+</section>
+<figure>
+  <a href="preview.png" target="_blank" aria-label="Открыть снимок окна Слога в полном размере">
+    <img src="preview.png" alt="Настройки ввода текста в Слоге для Windows">
+  </a>
+  <figcaption>
+    <fieldset class="sr-options" hidden>
+      <legend>Вид окна</legend>
+      <div class="sr-row">
+        <label><input type="radio" name="view" value="preview.png" checked>Светлый</label>
+        <label><input type="radio" name="view" value="preview.dark.png">Тёмный</label>
+        <label><input type="radio" name="view" value="preview.narrow.png">Узкий</label>
+      </div>
+    </fieldset>
+  </figcaption>
+</figure>
+  <div class="help"><details id="keys" class="sr-disclosure">
+<summary>Горячие клавиши</summary>
+<p>По умолчанию удерживайте Ctrl + Alt в Windows или Control + Option на Mac и нажмите нужную клавишу.</p>
+<ul><li>F7 — запомнить слово</li><li>F8 — приостановить или возобновить исправления</li><li>F9 — исправить раскладку</li><li>F10 — изменить регистр</li><li>F11 — отменить последнюю замену в том же поле</li></ul>
+</details>
+<details id="install" class="sr-disclosure">
+<summary>Установка</summary>
+<p>На <a href="https://github.com/Lugovskoy-Maxim/slog-desktop/releases/tag/v2.3.4">странице релиза</a> выберите файл для своей системы.</p>
+<p><strong>Windows x64.</strong> Запустите MSI и откройте «Слог» через «Пуск». После закрытия окна приложение останется в области уведомлений.</p>
+<p><strong>macOS 14 и новее.</strong> Сборки для тестирования. Выберите архив Apple Silicon или Intel, перенесите Slog.app в «Программы» и предоставьте «Универсальный доступ». Система может запросить «Мониторинг ввода».</p>
+<p>Добавьте раскладки QWERTY и ЙЦУКЕН. В поддерживаемом поле наберите ghbdtn и нажмите пробел.</p>
+</details>
+<details class="sr-disclosure"><summary>Нужен ли интернет?</summary><p>Словари и языковая модель работают локально. Для исправления текста подключение не требуется.</p></details>
+  </div>
+
+</div>
+<footer class="sr-row sr-between sr-note">
+  <span>Windows x64 · macOS 14+ (тестовые сборки)</span>
+  <span>Автор — <a href="https://github.com/Lugovskoy-Maxim">Максим Луговской</a></span>
+  <a href="https://github.com/Lugovskoy-Maxim/slog-desktop">Исходный код ↗</a>
+</footer>
+</main>
+<script src="site.js"></script>
+</body>
+</html>

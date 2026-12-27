@@ -1,0 +1,49 @@
+name: Publish tested preview
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Successful Desktop checks run on main
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify the build source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          jq -e '.conclusion=="success" and .event=="push" and .head_branch=="main" and .path==".github/workflows/desktop.yml"' run.json
+          echo "sha=$(jq -r .head_sha run.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+          path: packages
+      - name: Publish unsigned preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' src/KeyFlow/KeyFlow.csproj)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir release
+          cp packages/slog-windows/check.msi "release/Slog-Setup-$version-x64.msi"
+          cp packages/slog-windows/check/Slog.exe "release/Slog-$version-win-x64.exe"
+          cp packages/slog-mac/osx-x64.zip "release/Slog-$version-macOS-Intel.zip"
+          cp packages/slog-mac/osx-arm64.zip "release/Slog-$version-macOS-AppleSilicon.zip"
+          zip -qr release/Slog-Third-Party-Notices.zip NOTICE.txt licenses
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          gh release create "v$version" release/* --target "$(git rev-parse HEAD)" --prerelease --title "Слог $version" --notes "Предварительная сборка для Windows x64 и macOS 14+ (Apple Silicon и Intel). Для Windows выберите MSI. Файлы не подписаны, система может заблокировать запуск. Контрольные суммы приведены в SHA256SUMS.txt."
